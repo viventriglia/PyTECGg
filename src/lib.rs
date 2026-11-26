@@ -39,6 +39,94 @@ fn _fix_crinex_date(line: &[u8]) -> Option<Vec<u8>> {
     Some([&line[..40], fixed.as_bytes(), &line[60..]].concat())
 }
 
+/// Decompress Unix `compress` (.Z, LZW) data, following Mark Adler's unlzw.
+fn _unlzw(data: &[u8]) -> Result<Vec<u8>, String> {
+    let err = |msg: &str| Err(format!("invalid .Z data: {msg}"));
+    if data.len() < 3 || data[0] != 0x1f || data[1] != 0x9d {
+        return err("bad magic");
+    }
+    let block_mode = data[2] & 0x80 != 0;
+    let mut max_bits = (data[2] & 0x1f) as u32;
+    if !(9..=16).contains(&max_bits) {
+        return err("bad max code size");
+    }
+    if max_bits == 9 {
+        max_bits = 10; // compress treats 9 as 10
+    }
+    let mut prefix = vec![0u16; 1 << 16];
+    let mut suffix = vec![0u8; 1 << 16];
+    let mut stack = Vec::new();
+    let mut out = Vec::with_capacity(data.len() * 4);
+    let (mut bits, mut mask, mut end) = (9u32, 0x1ffu32, if block_mode { 256u32 } else { 255 });
+    let (mut buf, mut left, mut next, mut mark) = (0u32, 0u32, 3usize, 3usize);
+    let (mut prev, mut last): (Option<u32>, u8) = (None, 0);
+    // Codes come in groups of 8; a code-size change skips the rest of the group
+    let flush = |next: usize, mark: usize, bits: u32| next + (bits as usize - (next - mark) % bits as usize) % bits as usize;
+    loop {
+        if end >= mask && bits < max_bits {
+            next = flush(next, mark, bits);
+            (buf, left, mark) = (0, 0, next);
+            bits += 1;
+            mask = (mask << 1) | 1;
+        }
+        while left < bits {
+            match data.get(next) {
+                Some(&b) => buf |= (b as u32) << left,
+                None => return Ok(out),
+            }
+            next += 1;
+            left += 8;
+        }
+        let code = buf & mask;
+        buf >>= bits;
+        left -= bits;
+        if code == 256 && block_mode {
+            next = flush(next, mark, bits);
+            (buf, left, mark) = (0, 0, next);
+            (bits, mask, end, prev) = (9, 0x1ff, 256, None);
+            continue;
+        }
+        let Some(p) = prev else {
+            if code > 255 {
+                return err("first code is not a literal");
+            }
+            last = code as u8;
+            out.push(last);
+            prev = Some(code);
+            continue;
+        };
+        let mut c = code;
+        if c > end {
+            if c != end + 1 {
+                return err("code out of range");
+            }
+            stack.push(last); // KwKwK: string is prev + its own first byte
+            c = p;
+        }
+        while c >= 256 {
+            stack.push(suffix[c as usize]);
+            c = prefix[c as usize] as u32;
+        }
+        last = c as u8;
+        out.push(last);
+        out.extend(stack.drain(..).rev());
+        if end < mask {
+            end += 1;
+            prefix[end as usize] = p as u16;
+            suffix[end as usize] = last;
+        }
+        prev = Some(code);
+    }
+}
+
+/// Decompress a .Z file; used by the Python side to read RINEX headers.
+#[pyfunction]
+fn _decompress_z<'py>(py: Python<'py>, path: &str) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+    let data = std::fs::read(path)?;
+    let out = _unlzw(&data).map_err(PyErr::new::<pyo3::exceptions::PyIOError, _>)?;
+    Ok(pyo3::types::PyBytes::new(py, &out))
+}
+
 /// Parse a RINEX stream after cleaning two header lines that rinex 0.24 cannot handle,
 /// neither of which pytecgg uses:
 /// - LEAP SECONDS is dropped: short lines (e.g. "    18  2326     7") panic the parser
@@ -70,7 +158,7 @@ fn _parse_reader<R: Read>(reader: R) -> Result<Rinex, ParsingError> {
     Rinex::parse(&mut BufReader::new(Cursor::new(header).chain(reader)))
 }
 
-/// Helper function to read a RINEX file (supports regular, compressed, and gzipped RINEX files)
+/// Helper function to read a RINEX file (regular, Hatanaka, .gz or .Z)
 fn _parse_file<P: AsRef<Path>>(path: P) -> Result<Rinex, String> {
     let path = path.as_ref();
     // A crate panic would surface as a BaseException that `except Exception` misses
@@ -81,6 +169,11 @@ fn _parse_file<P: AsRef<Path>>(path: P) -> Result<Rinex, String> {
                 return Ok(rinex);
             }
             // If gzip fails, continue to try regular parsing
+        }
+        if path.extension().map_or(false, |ext| ext == "Z") {
+            let data = _unlzw(&std::fs::read(path)?)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            return _parse_reader(Cursor::new(data));
         }
 
         // 2. Try regular file parsing (works for both .rnx and .crx)
@@ -262,5 +355,6 @@ fn read_rinex_nav(path: &str) -> PyResult<BTreeMap<String, PyDataFrame>> {
 fn pytecgg(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(read_rinex_obs, m)?)?;
     m.add_function(wrap_pyfunction!(read_rinex_nav, m)?)?;
+    m.add_function(wrap_pyfunction!(_decompress_z, m)?)?;
     Ok(())
 }
