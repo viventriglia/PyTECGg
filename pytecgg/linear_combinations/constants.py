@@ -28,6 +28,7 @@ FREQ_BANDS: dict[str, dict] = {
     },
     "E": {"L1": 1575.42e6, "L5": 1176.45e6, "L7": 1207.14e6, "L8": 1191.795e6},
     "C": BEIDOU_FREQ_BANDS_MODERN,
+    "J": {"L1": 1575.42e6, "L2": 1227.60e6, "L5": 1176.45e6, "L6": 1278.75e6},
 }
 
 # Priorities for frequency pairs
@@ -43,6 +44,7 @@ PHASE_FREQ_PRIORITY = {
         ("L5", "L2"),
     ],
     "R": [("L2", "L1")],
+    "J": [("L2", "L1"), ("L5", "L1")],
 }
 
 QUALITY_BAND_PAIR_PRIORITY = {
@@ -57,6 +59,7 @@ QUALITY_BAND_PAIR_PRIORITY = {
         ("L5", "L1"),
     ],
     "R": [("L2", "L1")],
+    "J": [("L5", "L1"), ("L2", "L1")],
 }
 
 BAND_PAIR_PRIORITY_BY_MODE = {
@@ -84,6 +87,7 @@ CODE_FREQ_PRIORITY = {
         ("C5", "C2"),
     ],
     "R": [("C2", "C1")],
+    "J": [("C2", "C1"), ("C5", "C1")],
 }
 
 # Priorities for channel suffixes
