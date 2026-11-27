@@ -25,6 +25,11 @@ def read_rinex_obs(
     path : str or pathlib.Path
         Path to the RINEX observation file (.rnx, .crx, .gz or .Z).
 
+    Notes
+    -----
+    Code (``C*``) and phase (``L*``) values written as exactly ``0.000`` mean
+    "not observed" and are dropped, like blank fields.
+
     Returns
     -------
     tuple
@@ -34,8 +39,10 @@ def read_rinex_obs(
     """
     path_str = str(path)
     df, rec_pos, rinex_version = _read_rinex_obs(path_str)
+    # An explicit 0.000 code/phase means "absent" (#28); Doppler can truly be 0
+    absent = pl.col("observable").str.contains("^[CL]") & (pl.col("value") == 0.0)
     return (
-        df.with_columns(pl.col("epoch").dt.replace_time_zone("UTC")),
+        df.filter(~absent.fill_null(False)).with_columns(pl.col("epoch").dt.replace_time_zone("UTC")),
         rec_pos,
         rinex_version,
     )
