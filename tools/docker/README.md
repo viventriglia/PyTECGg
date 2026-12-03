@@ -4,7 +4,7 @@ This tool provides a containerised, out-of-the-box solution to batch process and
 
 The Docker container automatically handles the entire pipeline:
 
-- Reads RINEX observation files (`.rnx`, `.crx`, `.gz`).
+- Reads RINEX observation files (`.rnx`, `.crx`, `.gz`, `.Z`).
 - Downloads missing navigation messages (NAV) automatically, if not provided.
 - Calibrates the TEC and extracts the VEq.
 - Exports the calibrated data in `.parquet` or `.csv` files.
@@ -54,7 +54,7 @@ Open the newly created `.env` file, define your external paths and toggle the de
 
 Before starting the container, ensure your directories are set up correctly according to the paths defined in your `.env` file:
 
-* **`INPUT_DIR`**: Place your GNSS RINEX OBS files here (`.rnx`, `.crx`, or `.gz`). The container will scan this folder and process all valid files.
+* **`INPUT_DIR`**: Place your GNSS RINEX OBS files here (`.rnx`, `.crx`, `.gz`, or `.Z`). The container will scan this folder and process all valid files.
 * **`NAV_DIR`**: Place your broadcast navigation files (BRDC) here. **Note:** This is optional! If you don't provide the required NAV files, the container will automatically attempt to download the missing ones from the BKG servers based on the observation's date.
 * **`OUTPUT_DIR`**: This is where your results will appear. The tool will automatically create subdirectories for each station and save the requested outputs.
 

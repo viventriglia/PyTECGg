@@ -113,3 +113,24 @@ def test_compressed_files_parse_like_plain_rinex(obs_v3_file, obs_v3_hatanaka_co
     plain = read_rinex_obs(obs_v3_file)[0].sort("epoch", "sv", "observable")
     for path in (obs_v3_hatanaka_compressed_file, obs_v3_gzip_file):
         assert read_rinex_obs(path)[0].sort("epoch", "sv", "observable").equals(plain)
+
+
+def test_explicit_zero_code_and_phase_are_dropped(obs_v3_file, tmp_path):
+    """#28: an explicit 0.000 code/phase is "absent"; a zero Doppler is real."""
+    lines = open(obs_v3_file, encoding="ascii").read().splitlines()
+    header_end = next(i for i, line in enumerate(lines) if "END OF HEADER" in line)
+    epoch, sat = lines[header_end + 1], lines[header_end + 2]
+    assert sat.startswith("G16")
+    fields = [sat[3 + 16 * k : 3 + 16 * (k + 1)].ljust(16) for k in range(16)]
+    for k in range(3):  # C1C, L1C, D1C
+        fields[k] = f"{0.0:14.3f}  "
+    path = tmp_path / "zeros.rnx"
+    path.write_text(
+        "\n".join(lines[: header_end + 1] + [epoch[:32] + "  1", sat[:3] + "".join(fields).rstrip()]) + "\n",
+        encoding="ascii",
+    )
+
+    values = dict(read_rinex_obs(path)[0].filter(pl.col("sv") == "G16").select("observable", "value").iter_rows())
+    assert "C1C" not in values and "L1C" not in values
+    assert values["D1C"] == 0.0
+    assert values["L2W"] != 0.0

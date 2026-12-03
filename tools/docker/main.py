@@ -75,7 +75,7 @@ def run_calibration_pipeline(
         receiver_name=rec_name,
         rinex_version=rinex_version,
         h_ipp=H_IPP,
-        systems=["G", "E", "R", "C"],
+        systems=["G", "E", "R", "C", "J"],
     )
 
     ephem_dict = prepare_ephemeris(nav_dict, ctx=ctx)
@@ -264,7 +264,7 @@ def process_station_batch(station_id: str, obs_files: list[Path]):
 
 
 def main():
-    extensions = [".rnx", ".crx", ".gz"]
+    extensions = [".rnx", ".crx", ".gz", ".z"]
     files = [
         f
         for f in INPUT_DIR.iterdir()
