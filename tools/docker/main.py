@@ -264,7 +264,7 @@ def process_station_batch(station_id: str, obs_files: list[Path]):
 
 
 def main():
-    extensions = [".rnx", ".crx", ".gz"]
+    extensions = [".rnx", ".crx", ".gz", ".z"]
     files = [
         f
         for f in INPUT_DIR.iterdir()
