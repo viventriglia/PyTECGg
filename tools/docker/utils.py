@@ -50,9 +50,10 @@ CONSTELLATION_COLORS = {
     "E": "#009E73",  # Galileo: Okabe-Ito Green
     "R": "#D55E00",  # GLONASS: Vermilion
     "C": "#CC79A7",  # BDS: Reddish Purple
+    "J": "#E69F00",  # QZSS: Okabe-Ito Orange
 }
 
-CONSTELLATION_NAMES = {"G": "GPS", "E": "Galileo", "R": "GLONASS", "C": "BeiDou"}
+CONSTELLATION_NAMES = {"G": "GPS", "E": "Galileo", "R": "GLONASS", "C": "BeiDou", "J": "QZSS"}
 
 ## Helper functions
 
@@ -165,7 +166,7 @@ def plot_static(
     )
 
     df_plt = df_plt.with_columns(pl.col("sv").str.slice(0, 1).alias("constellation"))
-    for const in ["G", "E", "R", "C"]:
+    for const in CONSTELLATION_NAMES:
         df_const = df_plt.filter(pl.col("constellation") == const)
         if len(df_const) > 0:
             ax.scatter(
@@ -224,7 +225,7 @@ def plot_interactive(
 
     df_plt = df_plt.with_columns(pl.col("sv").str.slice(0, 1).alias("constellation"))
 
-    for const in ["G", "E", "R", "C"]:
+    for const in CONSTELLATION_NAMES:
         df_const = df_plt.filter(pl.col("constellation") == const)
         if len(df_const) > 0:
             fig.add_trace(

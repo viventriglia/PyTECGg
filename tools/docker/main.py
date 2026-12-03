@@ -75,7 +75,7 @@ def run_calibration_pipeline(
         receiver_name=rec_name,
         rinex_version=rinex_version,
         h_ipp=H_IPP,
-        systems=["G", "E", "R", "C"],
+        systems=["G", "E", "R", "C", "J"],
     )
 
     ephem_dict = prepare_ephemeris(nav_dict, ctx=ctx)
