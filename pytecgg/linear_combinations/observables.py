@@ -256,7 +256,7 @@ def select_observable_pair_from_pivot(
     df_pivot : pl.DataFrame
         Wide-form DataFrame indexed by ['epoch', 'sv'] with observables as columns.
     system : str
-        GNSS system identifier ("G", "R", "E", "C") or full name.
+        GNSS system identifier ("G", "R", "E", "C", "J") or full name.
     selection_mode : {"quality", "availability", "legacy"}
         Policy used to rank viable band pairs.
     band_override : tuple[str, str] | None
@@ -366,7 +366,7 @@ def select_observable_pair(
     obs_data : pl.DataFrame
         DataFrame with columns ['epoch', 'sv', 'observable', 'value'].
     system : str
-        GNSS system identifier ("G", "R", "E", "C") or full name.
+        GNSS system identifier ("G", "R", "E", "C", "J") or full name.
     rinex_version : str
         RINEX version ("2" or "3"). Present for API compatibility and future policies.
     selection_mode : {"quality", "availability", "legacy"}

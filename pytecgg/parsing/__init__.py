@@ -1,4 +1,5 @@
 import gzip
+import io
 from pathlib import Path
 from typing import Union
 
@@ -7,6 +8,7 @@ import polars as pl
 from ..pytecgg import (
     read_rinex_obs as _read_rinex_obs,
     read_rinex_nav as _read_rinex_nav,
+    _decompress_z,
 )
 
 __all__ = ["read_rinex_obs", "read_rinex_nav", "read_rinex_nav_header"]
@@ -21,7 +23,12 @@ def read_rinex_obs(
     Parameters
     ----------
     path : str or pathlib.Path
-        Path to the RINEX observation file (.rnx, .crx, or .gz).
+        Path to the RINEX observation file (.rnx, .crx, .gz or .Z).
+
+    Notes
+    -----
+    Code (``C*``) and phase (``L*``) values written as exactly ``0.000`` mean
+    "not observed" and are dropped, like blank fields.
 
     Returns
     -------
@@ -32,18 +39,22 @@ def read_rinex_obs(
     """
     path_str = str(path)
     df, rec_pos, rinex_version = _read_rinex_obs(path_str)
+    # An explicit 0.000 code/phase means "absent" (#28); Doppler can truly be 0
+    absent = pl.col("observable").str.contains("^[CL]") & (pl.col("value") == 0.0)
     return (
-        df.with_columns(pl.col("epoch").dt.replace_time_zone("UTC")),
+        df.filter(~absent.fill_null(False)).with_columns(pl.col("epoch").dt.replace_time_zone("UTC")),
         rec_pos,
         rinex_version,
     )
 
 
 def _open_rinex_text(path: Union[str, Path]):
-    """Open a RINEX file as text, transparently handling .gz."""
+    """Open a RINEX file as text, transparently handling .gz and .Z."""
     p = Path(path)
     if p.suffix.lower() == ".gz":
         return gzip.open(p, "rt", encoding="ascii", errors="replace")
+    if p.suffix == ".Z":
+        return io.StringIO(_decompress_z(str(p)).decode("ascii", errors="replace"))
     return open(p, "r", encoding="ascii", errors="replace")
 
 
@@ -60,7 +71,7 @@ def read_rinex_nav_header(path: Union[str, Path]) -> dict[str, Union[int, None]]
     Parameters
     ----------
     path : str or pathlib.Path
-        Path to the RINEX navigation file (.rnx, .nav, or .gz).
+        Path to the RINEX navigation file (.rnx, .nav, .gz or .Z).
 
     Returns
     -------
