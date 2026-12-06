@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1074,7 +1074,7 @@
 <ul>
 <li><code>receiver_pos</code>, <code>receiver_name</code>, <code>rinex_version</code>: receiver position in <abbr title="Earth-Centered, Earth-Fixed: a Cartesian coordinate system where the origin is at the Earth's center of mass.">ECEF</abbr> coordinates (in meters), station identifier, and RINEX version string, respectively.</li>
 <li><code>h_ipp</code>: the height (in meters) of the Ionospheric Pierce Point (<abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr>). This defines the altitude of the theoretical "thin shell" used for vertical mapping (typically 350 km).</li>
-<li><code>systems</code>: a list of constellation identifiers to be processed. <code>PyTECGg</code> supports <code>GPS</code> (<code>G</code>), <code>Galileo</code> (<code>E</code>), <code>GLONASS</code> (<code>R</code>), and <code>BeiDou</code> (<code>C</code>). You can provide full names (<em>e.g.</em> <code>Galileo</code>) or symbols (<em>e.g.</em> <code>E</code>).</li>
+<li><code>systems</code>: a list of constellation identifiers to be processed. <code>PyTECGg</code> supports <code>GPS</code> (<code>G</code>), <code>Galileo</code> (<code>E</code>), <code>GLONASS</code> (<code>R</code>), <code>BeiDou</code> (<code>C</code>), and <code>QZSS</code> (<code>J</code>). You can provide full names (<em>e.g.</em> <code>Galileo</code>) or symbols (<em>e.g.</em> <code>E</code>).</li>
 </ul>
 <p>Initialising this object is mandatory: it serves as the required argument for all subsequent processing steps, including cycle-slip detection, <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr> calculation, and bias estimation.</p>
 <div class="admonition info">

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1003,7 +1003,7 @@
 <h1 id="parsing">Parsing<a class="headerlink" href="#parsing" title="Permanent link">&para;</a></h1>
 <p>The <code>parsing</code> module is the entry point for data ingestion in <code>PyTECGg</code>. It leverages a high-performance <strong>Rust backend</strong> to handle the heavy lifting of reading RINEX files, ensuring that even large multi-constellation observation files are processed with minimal latency. By delegating the parsing logic to Rust and returning native <a href="https://pola.rs/">Polars</a> <code>DataFrame</code>s, <code>PyTECGg</code> avoids the common bottlenecks of Python-based RINEX readers. The module automatically handles:</p>
 <ul>
-<li>Format detection: support for standard <code>.rnx</code>, Hatanaka-compressed <code>.crx</code>, and gz-ipped <code>.gz</code> files.</li>
+<li>Format detection: support for standard <code>.rnx</code>, Hatanaka-compressed <code>.crx</code>, gz-ipped <code>.gz</code> and Unix-compressed <code>.Z</code> files.</li>
 <li>Metadata extraction: retrieval of the receiver ECEF position and RINEX version.</li>
 <li>Epochs: returned as written in the file, with the UTC time zone attached but no time-scale shift. Observation epochs stay on the GPST grid; navigation epochs stay in each constellation's own time (e.g. UTC for GLONASS). Satellite position computation handles the conversion (see <a href="../satellites/#time-systems-and-leap-seconds">Satellites &amp; Geometry</a>).</li>
 </ul>
@@ -1068,11 +1068,11 @@
                 <code>path</code>
             </td>
             <td>
-                  <code><span title="str">str</span> or <span title="pathlib.Path">Path</span></code>
+                  <code><span title="str">str</span> or Path</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Path to the RINEX observation file (.rnx, .crx, or .gz).</p>
+                <p>Path to the RINEX observation file (.rnx, .crx, .gz or .Z).</p>
               </div>
             </td>
             <td>
@@ -1082,6 +1082,12 @@
       </tbody>
     </table>
 
+
+<details class="note" open>
+  <summary>Notes</summary>
+  <p>Code (<code>C*</code>) and phase (<code>L*</code>) values written as exactly <code>0.000</code> mean
+"not observed" and are dropped, like blank fields.</p>
+</details>
 
     <p><span class="doc-section-title">Returns:</span></p>
     <table>
@@ -1144,7 +1150,7 @@
                 <code>path</code>
             </td>
             <td>
-                  <code><span title="str">str</span> or <span title="pathlib.Path">Path</span></code>
+                  <code><span title="str">str</span> or Path</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -1225,11 +1231,11 @@ reads only the lines up to <code>END OF HEADER</code> and extracts:</p>
                 <code>path</code>
             </td>
             <td>
-                  <code><span title="str">str</span> or <span title="pathlib.Path">Path</span></code>
+                  <code><span title="str">str</span> or Path</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Path to the RINEX navigation file (.rnx, .nav, or .gz).</p>
+                <p>Path to the RINEX navigation file (.rnx, .nav, .gz or .Z).</p>
               </div>
             </td>
             <td>

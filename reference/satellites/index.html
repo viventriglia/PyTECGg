@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.1">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -1105,13 +1105,13 @@
 <h2 id="orbital-models">Orbital Models<a class="headerlink" href="#orbital-models" title="Permanent link">&para;</a></h2>
 <p><code>PyTECGg</code> supports different orbital propagation models depending on the GNSS constellation:</p>
 <ol>
-<li><strong>Keplerian</strong> model: used for GPS, Galileo, and BeiDou; it computes positions based on orbital elements valid for a few hours.</li>
+<li><strong>Keplerian</strong> model: used for GPS, Galileo, BeiDou, and QZSS; it computes positions based on orbital elements valid for a few hours.</li>
 <li><strong>State-Vector</strong> model: used for GLONASS; it performs numerical integration (via a <a href="https://numba.pydata.org/">Numba</a>-accelerated ODE solver) of instantaneous position, velocity, and acceleration vectors.</li>
 </ol>
 <h2 id="ephemeris-preparation-notes">Ephemeris Preparation Notes<a class="headerlink" href="#ephemeris-preparation-notes" title="Permanent link">&para;</a></h2>
 <p><code>prepare_ephemeris</code> now validates navigation records according to the orbit model actually used downstream:</p>
 <ul>
-<li><strong>GPS, Galileo, BeiDou</strong>: the function keeps every valid broadcast record per satellite, checking only the orbital fields strictly required for Keplerian position propagation. Position computation later selects the record whose <code>toe</code> is nearest to the observation epoch, since broadcast Keplerian parameters are only valid for ~±2 h around <code>toe</code> — reusing a single record across a multi-hour file would otherwise introduce 50–200 m biases. Records more than 24 h from the observation epoch are not used. Galileo nav files repeat each record once per data source (F/NAV and I/NAV) with the same orbit; one record per epoch is kept, preferring I/NAV E1+E5b (<code>source</code> 517).</li>
+<li><strong>GPS, Galileo, BeiDou, QZSS</strong>: the function keeps every valid broadcast record per satellite, checking only the orbital fields strictly required for Keplerian position propagation. Position computation later selects the record whose <code>toe</code> is nearest to the observation epoch, since broadcast Keplerian parameters are only valid for ~±2 h around <code>toe</code> — reusing a single record across a multi-hour file would otherwise introduce 50–200 m biases. Records more than 24 h from the observation epoch are not used. Galileo nav files repeat each record once per data source (F/NAV and I/NAV) with the same orbit; one record per epoch is kept, preferring I/NAV E1+E5b (<code>source</code> 517).</li>
 <li><strong>GLONASS</strong>: the full message history is retained because state-vector propagation needs the closest valid epoch and the FDMA channel.</li>
 </ul>
 <p>This means a navigation message is not discarded, as long as the orbital solution is still sufficient to compute satellite geometry.</p>
