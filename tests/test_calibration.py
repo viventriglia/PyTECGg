@@ -17,6 +17,19 @@ def test_polynomial_expansion_wraps_longitude_across_dateline():
     assert terms[0, 1] == pytest.approx(2.0)
 
 
+def test_polynomial_expansion_is_plain_polynomial():
+    """Terms are [1, Δlon, Δmodip, ..., Δmodip^n] with no distance damping,
+    matching the reference GG calibration."""
+    terms = _polynomial_expansion(
+        modip_ipp=np.array([0.9]),
+        modip_rec=np.array([0.4]),
+        lon_ipp=np.array([15.0]),
+        lon_rec=np.array([12.0]),
+        max_degree=4,
+    )
+    np.testing.assert_allclose(terms[0], [1.0, 3.0, 0.5, 0.25, 0.125, 0.0625])
+
+
 def test_modip_is_radians_and_unrounded():
     """MoDip stays within ±π/2 near the poles and resolves small latitude steps."""
     from pytecgg.tec_calibration.modip import extract_modip

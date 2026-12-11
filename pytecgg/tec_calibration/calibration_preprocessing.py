@@ -39,20 +39,13 @@ def _polynomial_expansion(
     # Wrap to [-180, 180) so stations near the date line get small differences
     delta_lon = (lon_ipp - lon_rec + 180) % 360 - 180
     delta_modip = modip_ipp - modip_rec
-    const_norm = 1.0 / (1.0 + np.abs(delta_modip) ** (max_degree + 1))
 
-    n_points = modip_ipp.shape[0]
-    n_terms = 2 + max_degree
-    pterms_matrix = np.zeros((n_points, n_terms))
-
-    # Constant and longitude terms (2 terms)
-    pterms_matrix[:, 0] = const_norm
-    pterms_matrix[:, 1] = delta_lon * const_norm
-    # MoDip terms (max_degree terms)
-    for j in range(1, max_degree + 1):
-        pterms_matrix[:, 1 + j] = (delta_modip**j) * const_norm
-
-    return pterms_matrix
+    # Plain polynomial [1, Δlon, Δmodip, ..., Δmodip^max_degree], as in the
+    # reference GG calibration (no distance damping)
+    return np.column_stack(
+        [np.ones_like(delta_modip), delta_lon]
+        + [delta_modip**j for j in range(1, max_degree + 1)]
+    )
 
 
 def _mapping_function(elevation: np.ndarray, h_ipp: float) -> np.ndarray:
