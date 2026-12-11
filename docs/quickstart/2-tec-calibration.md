@@ -6,7 +6,7 @@ The calibration process is a fundamental step in GNSS-based ionospheric studies.
 
 ## How it works 💬
 
-The calibration computes both slant TEC (**sTEC**) and vertical TEC (**vTEC**) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (`max_degree`, default is 3).
+The calibration computes both slant TEC (**sTEC**) and vertical TEC (**vTEC**) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (`max_polynomial_degree`, default is 4).
 
 To ensure temporal stability and account for intra-day variations of the hardware biases, the calibration is performed in time batches whose length, in minutes, is set by `batch_size_epochs`. This allows the model to remain responsive to ionospheric variations while mitigating the impact of code-delay multipath.
 
@@ -18,14 +18,14 @@ from pytecgg.tec_calibration import calculate_tec
 df_calibrated = calculate_tec(
     df_final, 
     ctx=ctx,
-    max_polynomial_degree=3,
+    max_polynomial_degree=4,
     batch_size_epochs=30
 )
 ```
 
 Calibration Parameters:
 
-- `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 3.
+- `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 4.
 - `batch_size_epochs`: length of each batch **in minutes** (the name is historical; it does not depend on the sampling rate); smaller batches track bias variations more closely, while larger ones offer more stability; default is 30.
 
 ## Vertical Equivalent ↕️
@@ -40,7 +40,7 @@ from pytecgg.tec_calibration import calculate_vertical_equivalent
 df_veq = calculate_vertical_equivalent(
     df_calibrated, 
     ctx=ctx,
-    max_polynomial_degree=3,
+    max_polynomial_degree=4,
     batch_size_epochs=30
 )
 ```

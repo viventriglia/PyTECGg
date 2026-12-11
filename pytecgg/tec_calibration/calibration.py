@@ -17,7 +17,7 @@ from pytecgg.context import GNSSContext
 def _gg_calibration(
     df_clean: pl.DataFrame,
     batch_length_mins: int = 15,
-    max_degree: int = 3,
+    max_degree: int = 4,
 ) -> dict[str, float]:
     """
     Calibrate GNSS arcs using polynomial expansion and batch QR decomposition.
@@ -37,7 +37,7 @@ def _gg_calibration(
     batch_length_mins : int, optional
         Length in minutes of the calibration batch. Default is 15.
     max_degree : int, optional
-        Maximum degree of the polynomial expansion. Default is 3.
+        Maximum degree of the polynomial expansion. Default is 4.
 
     Returns
     -------
@@ -166,7 +166,7 @@ def _gg_calibration(
 
 def _estimate_veq_batches(
     df_clean: pl.DataFrame,
-    max_degree: int = 3,
+    max_degree: int = 4,
     batch_length_mins: int = 15,
 ) -> dict[datetime.datetime, float]:
     """
@@ -241,7 +241,7 @@ def _estimate_veq_batches(
 def calculate_tec(
     df: pl.DataFrame,
     ctx: GNSSContext,
-    max_polynomial_degree: int = 3,
+    max_polynomial_degree: int = 4,
     batch_size_epochs: int = 30,
 ) -> pl.DataFrame:
     """
@@ -313,7 +313,7 @@ def calculate_tec(
 def calculate_vertical_equivalent(
     df_calibrated: pl.DataFrame,
     ctx: GNSSContext,
-    max_polynomial_degree: int = 3,
+    max_polynomial_degree: int = 4,
     batch_size_epochs: int = 30,
 ) -> pl.DataFrame:
     """
@@ -327,7 +327,7 @@ def calculate_vertical_equivalent(
     ctx : GNSSContext
         Context with receiver position and IPP height.
     max_polynomial_degree : int, optional
-        Same degree used for calibration. Default is 3.
+        Same degree used for calibration. Default is 4.
     batch_size_epochs : int, optional
         Same batch length used for calibration, in minutes. Default is 30.
 
