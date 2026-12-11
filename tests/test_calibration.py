@@ -17,6 +17,52 @@ def test_polynomial_expansion_wraps_longitude_across_dateline():
     assert terms[0, 1] == pytest.approx(2.0)
 
 
+def test_polynomial_expansion_is_plain_polynomial():
+    """Terms are [1, Δlon, Δmodip, ..., Δmodip^n] with no distance damping,
+    matching the reference GG calibration."""
+    terms = _polynomial_expansion(
+        modip_ipp=np.array([0.9]),
+        modip_rec=np.array([0.4]),
+        lon_ipp=np.array([15.0]),
+        lon_rec=np.array([12.0]),
+        max_degree=4,
+    )
+    np.testing.assert_allclose(terms[0], [1.0, 3.0, 0.5, 0.25, 0.125, 0.0625])
+
+
+def test_veq_nodes_recover_zenith_tec_with_gradients():
+    """With vTEC linear in time plus spatial gradients, the node fit returns
+    the exact zenith value at every node."""
+    import datetime
+
+    import polars as pl
+
+    from pytecgg.tec_calibration.calibration import _estimate_veq_nodes
+
+    rng = np.random.default_rng(0)
+    n = 4000
+    t_s = np.sort(rng.uniform(0, 3 * 3600, n))
+    d_lon = rng.uniform(-8, 8, n)
+    d_modip = rng.uniform(-0.1, 0.1, n)
+    vtec = 10 + 0.002 * t_s + 0.3 * d_lon + 20 * d_modip
+    t0 = datetime.datetime(2025, 4, 5)
+    df = pl.DataFrame(
+        {
+            "epoch": [t0 + datetime.timedelta(seconds=float(s)) for s in t_s],
+            "modip_ipp": 0.8 + d_modip,
+            "modip_rec": np.full(n, 0.8),
+            "lon_ipp": 12 + d_lon,
+            "lon_rec": np.full(n, 12.0),
+            "stec": vtec / 0.5,
+            "mapping": np.full(n, 0.5),
+        }
+    )
+    node_t, node_veq = _estimate_veq_nodes(df, max_degree=4, batch_length_mins=30)
+    first = df["epoch"].min()
+    expected = 10 + 0.002 * ((first - t0).total_seconds() + node_t)
+    np.testing.assert_allclose(node_veq, expected, atol=1e-6)
+
+
 def test_modip_is_radians_and_unrounded():
     """MoDip stays within ±π/2 near the poles and resolves small latitude steps."""
     from pytecgg.tec_calibration.modip import extract_modip
