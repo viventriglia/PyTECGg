@@ -219,7 +219,9 @@ def _estimate_veq_nodes(
         # Too few observations to constrain both nodes of the window
         if rows_k.shape[0] < 2 * n_coeffs:
             continue
-        R = qr(rows_k, mode="r")[0]
+        # Only the top square of R is non-zero; keeping the rest would carry
+        # every observation into the global system
+        R = qr(rows_k, mode="r")[0][: rows_k.shape[1]]
         block = np.zeros((R.shape[0], n_nodes * n_coeffs + 1))
         block[:, k * n_coeffs : (k + 2) * n_coeffs] = R[:, :-1]
         block[:, -1] = R[:, -1]
