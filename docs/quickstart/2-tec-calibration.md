@@ -32,7 +32,9 @@ Calibration Parameters:
 
 While `vtec` provides a vertical estimation for each satellite's specific IPP, the Vertical Equivalent (**VEq**) represents the synthetic state of the ionosphere directly above the GNSS station (zenith).
 
-`veq` is derived from the constant coefficient of the ionospheric model computed during the calibration process. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's zenith isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique, continuous value for the station.
+`veq` is derived from the constant coefficient of the ionospheric model. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's zenith isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique value for the station.
+
+As in the reference GG calibration, the model is fitted to the calibrated vertical TEC with its coefficients placed on time nodes `batch_size_epochs` minutes apart and interpolated linearly between them, so a single fit covers the whole period. A natural cubic spline through the node values then gives `veq` at every epoch; epochs beyond the first or last node supported by data are left null.
 
 ```python
 from pytecgg.tec_calibration import calculate_vertical_equivalent

@@ -3,7 +3,8 @@ import warnings
 
 import numpy as np
 import polars as pl
-from scipy.linalg import qr, solve, solve_triangular
+from scipy.interpolate import CubicSpline
+from scipy.linalg import qr, solve
 from scipy.sparse import csr_matrix
 
 from pytecgg.tec_calibration.calibration_preprocessing import (
@@ -164,78 +165,75 @@ def _gg_calibration(
     return {arc_id: bias for arc_id, bias in zip(list_all_used_arcs, arc_biases)}
 
 
-def _estimate_veq_batches(
+def _estimate_veq_nodes(
     df_clean: pl.DataFrame,
     max_degree: int = 4,
-    batch_length_mins: int = 15,
-) -> dict[datetime.datetime, float]:
+    batch_length_mins: int = 30,
+) -> tuple[np.ndarray, np.ndarray]:
     """
-    Internal helper to extract the zenithal coefficient (vEq) per batch.
+    Zenith TEC (vEq) at time nodes, as in the reference GG calibration.
 
-    Evaluates the ionospheric model at the receiver's location (delta=0).
+    The model coefficients sit on nodes `batch_length_mins` apart and are
+    interpolated linearly in time between them, so a single least-squares fit
+    over the whole period gives a model that is continuous in time. Each window
+    between two nodes is reduced by QR to a small triangular block, and the
+    stacked blocks form the global system. vEq at a node is the node's constant
+    coefficient, i.e. the model at the receiver (delta lon = delta modip = 0).
 
     Parameters
     ----------
     df_clean : pl.DataFrame
-        Preprocessed DataFrame including estimated biases.
+        Preprocessed DataFrame with finite `stec`.
     max_degree : int
         Polynomial degree.
     batch_length_mins : int
-        Batch temporal window (in minutes).
+        Node spacing (in minutes).
 
     Returns
     -------
-    dict[datetime.datetime, float]
-        Zenithal TEC values at batch centers.
+    tuple[np.ndarray, np.ndarray]
+        Node times in seconds from the first epoch, and vEq at those nodes.
+        Nodes that no window with enough data constrains are left out.
     """
-    df_clean = df_clean.sort("epoch")
     n_coeffs = max_degree + 2
+    step = batch_length_mins * 60
+    t = (df_clean["epoch"] - df_clean["epoch"].min()).dt.total_milliseconds().to_numpy() / 1e3
+    window = (t // step).astype(int)
+    tau = (t / step - window)[:, None]
 
-    min_time, max_time = df_clean["epoch"].min(), df_clean["epoch"].max()
-    batch_starts = pl.datetime_range(
-        start=min_time, end=max_time, interval=f"{batch_length_mins}m", eager=True
+    P = _polynomial_expansion(
+        df_clean["modip_ipp"].to_numpy(),
+        df_clean["modip_rec"].to_numpy(),
+        df_clean["lon_ipp"].to_numpy(),
+        df_clean["lon_rec"].to_numpy(),
+        max_degree,
     )
+    target = (df_clean["stec"] * df_clean["mapping"]).to_numpy()
+    rows = np.hstack([P * (1 - tau), P * tau, target[:, None]])
 
-    veq_results = {}
-    interval_td = datetime.timedelta(minutes=batch_length_mins)
-
-    for start_time in batch_starts:
-        end_time = start_time + interval_td
-        batch_df = df_clean.filter(
-            (pl.col("epoch") >= start_time) & (pl.col("epoch") < end_time)
-        )
-
-        if batch_df.height < n_coeffs:
+    n_nodes = window.max() + 2
+    blocks = []
+    constrained = np.zeros(n_nodes, dtype=bool)
+    for k in np.unique(window):
+        rows_k = rows[window == k]
+        # Too few observations to constrain both nodes of the window
+        if rows_k.shape[0] < 2 * n_coeffs:
             continue
+        R = qr(rows_k, mode="r")[0]
+        block = np.zeros((R.shape[0], n_nodes * n_coeffs + 1))
+        block[:, k * n_coeffs : (k + 2) * n_coeffs] = R[:, :-1]
+        block[:, -1] = R[:, -1]
+        blocks.append(block)
+        constrained[k : k + 2] = True
 
-        # Basis functions for the current batch
-        P = _polynomial_expansion(
-            batch_df["modip_ipp"].to_numpy(),
-            batch_df["modip_rec"].to_numpy(),
-            batch_df["lon_ipp"].to_numpy(),
-            batch_df["lon_rec"].to_numpy(),
-            max_degree,
-        )
+    if not blocks:
+        return np.array([]), np.array([])
 
-        # De-biased observations for model fitting: (levelled - bias) * mapping
-        target = (batch_df["gflc_levelled"] - batch_df["bias"]).to_numpy() * batch_df[
-            "mapping"
-        ].to_numpy()
+    system = np.vstack(blocks)
+    coeffs = np.linalg.lstsq(system[:, :-1], system[:, -1], rcond=None)[0]
 
-        # Local model solving via QR
-        triang_mat = qr(np.hstack([P, target.reshape(-1, 1)]), mode="r")[0]
-        R = triang_mat[:n_coeffs, :n_coeffs]
-        rhs = triang_mat[:n_coeffs, -1]
-
-        try:
-            coeffs = solve_triangular(R, rhs)
-            # vEq is the C0 coefficient (zenithal equivalent)
-            veq_results[start_time + interval_td / 2] = coeffs[0]
-        except np.linalg.LinAlgError:
-            # Singular batch (e.g. too few distinct pierce points): no vEq
-            continue
-
-    return veq_results
+    nodes = np.flatnonzero(constrained)
+    return nodes * float(step), coeffs[nodes * n_coeffs]
 
 
 def calculate_tec(
@@ -320,6 +318,13 @@ def calculate_vertical_equivalent(
     Compute the Vertical Equivalent (VEq) series at the station zenith,
     broadcasting a unique station-wide vertical TEC value for each epoch.
 
+    Follows the reference GG calibration: the calibrated vertical TEC is fitted
+    with the polynomial model, whose coefficients are interpolated linearly in
+    time between nodes `batch_size_epochs` minutes apart. VEq at each node is
+    the model at the receiver, and a natural cubic spline through the node
+    values gives VEq at every epoch. Epochs outside the first and last node
+    constrained by data get null.
+
     Parameters
     ----------
     df_calibrated : pl.DataFrame
@@ -329,56 +334,35 @@ def calculate_vertical_equivalent(
     max_polynomial_degree : int, optional
         Same degree used for calibration. Default is 4.
     batch_size_epochs : int, optional
-        Same batch length used for calibration, in minutes. Default is 30.
+        Spacing of the time nodes, in minutes. Default is 30 (the reference
+        GG calibration uses 15).
 
     Returns
     -------
     pl.DataFrame
         DataFrame with an additional 'veq' column.
     """
-    # Align MoDip and geometry for batch solving
     df_prep = _preprocessing(
-        df_calibrated, receiver_position=ctx.receiver_pos, h_ipp=ctx.h_ipp
+        df_calibrated.filter(pl.col("stec").is_finite()),
+        receiver_position=ctx.receiver_pos,
+        h_ipp=ctx.h_ipp,
     )
+    if df_prep.height == 0:
+        return df_calibrated.with_columns(pl.lit(None, dtype=pl.Float64).alias("veq"))
 
-    veq_dict = _estimate_veq_batches(
+    node_t, node_veq = _estimate_veq_nodes(
         df_prep, max_degree=max_polynomial_degree, batch_length_mins=batch_size_epochs
     )
+    if node_t.size < 2:
+        return df_calibrated.with_columns(pl.lit(None, dtype=pl.Float64).alias("veq"))
 
-    if not veq_dict:
-        return df_calibrated.with_columns(pl.lit(None).alias("veq"))
+    # Natural cubic spline through the node values; no extrapolation past the
+    # first and last constrained node
+    spline = CubicSpline(node_t, node_veq, bc_type="natural", extrapolate=False)
+    t = (
+        df_calibrated["epoch"] - df_prep["epoch"].min()
+    ).dt.total_milliseconds().to_numpy() / 1e3
 
-    # Ensure schema consistency for join (e.g., UTC timezone)
-    epoch_dtype = df_calibrated.schema["epoch"]
-
-    veq_batches_df = (
-        pl.DataFrame(
-            {"epoch": list(veq_dict.keys()), "veq_raw": list(veq_dict.values())}
-        )
-        .with_columns(pl.col("epoch").cast(epoch_dtype))
-        .sort("epoch")
+    return df_calibrated.with_columns(
+        pl.Series("veq", spline(t), dtype=pl.Float64).fill_nan(None)
     )
-
-    # Single-row timeline to prevent duplication during interpolation
-    unique_timeline = df_calibrated.select("epoch").unique().sort("epoch")
-
-    # Distribute zenithal value to all satellites per epoch
-    interp_values = (
-        unique_timeline.join_asof(
-            veq_batches_df,
-            on="epoch",
-            strategy="nearest",
-            tolerance="1m",
-        )
-        .sort("epoch")
-        .with_columns(
-            pl.col("veq_raw")
-            .interpolate(method="linear")
-            .fill_null(strategy="forward")
-            .fill_null(strategy="backward")
-            .alias("veq")
-        )
-        .select(["epoch", "veq"])
-    )
-
-    return df_calibrated.join(interp_values, on="epoch", how="left")
