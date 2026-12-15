@@ -47,7 +47,7 @@ Open the newly created `.env` file, define your external paths and toggle the de
 | `ARC_THRESHOLD_ABS` | Float | `10` | Absolute threshold for cycle slip/arc detection |
 | `ARC_THRESHOLD_STD` | Float | `10` | Standard deviation threshold for cycle slip/arc detection |
 | `ARC_THRESHOLD_JUMP` | Float | `5` | Jump threshold for continuous phase arc extraction |
-| `ARC_MIN_LENGTH` | Integer | `120` | Minimum number of valid epochs required to keep an arc |
+| `ARC_MIN_DURATION` | Float | `60` | Minimum arc duration in minutes, from first to last valid epoch |
 
 
 ## 🚀 How to Run

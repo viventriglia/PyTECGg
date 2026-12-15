@@ -364,7 +364,7 @@ def test_extract_arcs_accepts_per_satellite_beidou_freq_meta():
         }
     )
 
-    result = extract_arcs(df, ctx, min_arc_length=1, max_gap=timedelta(minutes=1))
+    result = extract_arcs(df, ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
 
     assert not result.is_empty()
     assert "gflc_levelled" in result.columns
@@ -393,7 +393,7 @@ def _levelling_input():
 
 def test_extract_arcs_sin2_levelling_downweights_low_elevation():
     df, ctx = _levelling_input()
-    kw = dict(min_arc_length=1, max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    kw = dict(min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1), threshold_jump=100.0)
 
     plain = extract_arcs(df, ctx, **kw)
     sin2 = extract_arcs(df, ctx, level_weighting="sin2", **kw)
@@ -409,7 +409,7 @@ def test_extract_arcs_sin2_levelling_requires_ele():
         extract_arcs(
             df.drop("ele"),
             ctx,
-            min_arc_length=1,
+            min_arc_duration=timedelta(0),
             max_gap=timedelta(minutes=1),
             level_weighting="sin2",
         )
@@ -596,3 +596,37 @@ def test_glonass_gflc_uses_full_precision_and_skips_unknown_channel():
     )
     assert r01["gflc_phase"] == pytest.approx(expected, abs=1e-6)
     assert df_lc.filter(pl.col("sv") == "R02")["gflc_phase"].to_list() == [None]
+
+
+@pytest.mark.parametrize("step_s", [1, 30])
+def test_extract_arcs_min_duration_is_independent_of_sampling(step_s):
+    """A 10-minute arc is kept with a 5-minute minimum and dropped with a
+    15-minute one, whatever the sampling rate."""
+    ctx = GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"])
+    ctx.freq_meta["G"] = (1575.42, 1227.60)
+    n = 600 // step_s + 1
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(seconds=step_s * i) for i in range(n)],
+            "sv": ["G01"] * n,
+            "gflc_phase": [10.0] * n,
+            "gflc_code": [11.0] * n,
+            "mw": [1.0] * n,
+        }
+    )
+    kw = dict(max_gap=timedelta(seconds=2 * step_s), threshold_jump=100.0)
+    kept = extract_arcs(df, ctx, min_arc_duration=timedelta(minutes=5), **kw)
+    dropped = extract_arcs(df, ctx, min_arc_duration=timedelta(minutes=15), **kw)
+    assert kept["id_arc_valid"].null_count() == 0
+    assert dropped["id_arc_valid"].null_count() == dropped.height
+
+
+def test_extract_arcs_min_arc_length_is_deprecated_but_works(recwarn):
+    df, ctx = _levelling_input()
+    kw = dict(max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    with pytest.warns(DeprecationWarning, match="min_arc_length"):
+        kept = extract_arcs(df, ctx, min_arc_length=3, **kw)
+    with pytest.warns(DeprecationWarning):
+        dropped = extract_arcs(df, ctx, min_arc_length=4, **kw)
+    assert kept["id_arc_valid"].null_count() == 0
+    assert dropped["id_arc_valid"].null_count() == dropped.height

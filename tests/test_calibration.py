@@ -110,3 +110,37 @@ def test_calculate_tec_bds_geo_flag(monkeypatch, exclude, geo_bias):
     out = calibration.calculate_tec(df, ctx, exclude_bds_geo=exclude)
     assert out.filter(pl.col("sv") == "C01")["bias"][0] == geo_bias
     assert out.filter(pl.col("sv") == "G05")["bias"][0] == 1.0
+
+
+def test_calculate_tec_batch_duration_and_deprecated_batch_size(monkeypatch):
+    """batch_duration reaches the fit in minutes; batch_size_epochs still
+    works (as minutes) with a DeprecationWarning."""
+    import datetime
+
+    import polars as pl
+
+    from pytecgg.tec_calibration import calibration
+
+    seen = []
+    monkeypatch.setattr(calibration, "_preprocessing", lambda df, **_: df)
+    monkeypatch.setattr(
+        calibration,
+        "_gg_calibration",
+        lambda df, batch_length_mins, **_: seen.append(batch_length_mins) or {"a": 0.0},
+    )
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime.datetime(2024, 5, 1)],
+            "sv": ["G05"],
+            "id_arc_valid": ["a"],
+            "gflc_levelled": [20.0],
+            "ele": [45.0],
+        }
+    )
+    ctx = type("Ctx", (), {"receiver_pos": (0, 0, 0), "h_ipp": 350_000})()
+    calibration.calculate_tec(df, ctx, batch_duration=datetime.timedelta(minutes=7.5))
+    with pytest.warns(DeprecationWarning, match="batch_size_epochs"):
+        calibration.calculate_tec(df, ctx, batch_size_epochs=15)
+    assert seen == [7.5, 15.0]
+    with pytest.raises(ValueError):
+        calibration.calculate_tec(df, ctx, batch_duration=datetime.timedelta(0))
