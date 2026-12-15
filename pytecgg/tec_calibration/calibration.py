@@ -60,7 +60,7 @@ def _gg_calibration(
         - gflc_vert: vertical TEC observations
         - mapping: mapping function values
         - modip_ipp, modip_rec: MoDip parameters
-        - lon_ipp, lon_rec: longitudes
+        - lat_ipp, lon_ipp, lat_rec, lon_rec: coordinates
         - id_arc_valid: validated arc identifiers
     batch_length_mins : float, optional
         Length in minutes of the calibration batch. Default is 15.
@@ -121,7 +121,9 @@ def _gg_calibration(
         poly_coeffs_matrix = _polynomial_expansion(
             int_df["modip_ipp"].to_numpy(),
             int_df["modip_rec"].to_numpy(),
+            int_df["lat_ipp"].to_numpy(),
             int_df["lon_ipp"].to_numpy(),
+            int_df["lat_rec"].to_numpy(),
             int_df["lon_rec"].to_numpy(),
             max_degree,
         )
@@ -276,7 +278,9 @@ def _estimate_veq_nodes(
     P = _polynomial_expansion(
         df_clean["modip_ipp"].to_numpy(),
         df_clean["modip_rec"].to_numpy(),
+        df_clean["lat_ipp"].to_numpy(),
         df_clean["lon_ipp"].to_numpy(),
+        df_clean["lat_rec"].to_numpy(),
         df_clean["lon_rec"].to_numpy(),
         max_degree,
     )

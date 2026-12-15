@@ -5,7 +5,7 @@ The `tec_calibration` module implements the core scientific logic for estimating
 ## Key Stages
 
 1.  **Arc identification & levelling**: cycle slips and loss-of-lock events are detected to extract continuous observation "arcs"; phase measurements are then levelled to the (unambiguous) code measurements to reduce noise while maintaining continuity.
-2.  **Bias estimation**: a polynomial expansion in a MoDip/Longitude frame is evaluated and the resulting system is solved using via [QR decomposition](https://en.wikipedia.org/wiki/QR_decomposition) to separate the ionospheric signal from the combined satellite-receiver biases.
+2.  **Bias estimation**: a polynomial expansion in MoDip and in the east offset from the receiver (measured on the sphere, so it holds at high latitude) is evaluated and the resulting system is solved using via [QR decomposition](https://en.wikipedia.org/wiki/QR_decomposition) to separate the ionospheric signal from the combined satellite-receiver biases.
 3.  **Calibrated output**: estimated biases are removed to provide the calibrated slant (sTEC) and vertical (vTEC) TEC values.
 
 ---

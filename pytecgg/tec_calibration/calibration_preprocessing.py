@@ -8,15 +8,17 @@ from pytecgg.tec_calibration.modip import extract_modip
 def _polynomial_expansion(
     modip_ipp: np.ndarray,
     modip_rec: np.ndarray,
+    lat_ipp: np.ndarray,
     lon_ipp: np.ndarray,
+    lat_rec: np.ndarray,
     lon_rec: np.ndarray,
     max_degree: int,
 ) -> np.ndarray:
     """
     Compute polynomial expansion terms for TEC modeling.
 
-    The expansion combines differences in longitude and modified dip latitude (MoDip)
-    between ionospheric pierce point (IPP) and receiver location.
+    The expansion combines the east offset of the ionospheric pierce point (IPP)
+    from the receiver and the difference in modified dip latitude (MoDip).
 
     Parameters
     ----------
@@ -24,10 +26,10 @@ def _polynomial_expansion(
         MoDip values at IPP
     modip_rec : np.ndarray
         MoDip values at the receiver position
-    lon_ipp : np.ndarray
-        Longitudes of IPP [degrees]
-    lon_rec : np.ndarray
-        Longitudes of the receiver position [degrees]
+    lat_ipp, lon_ipp : np.ndarray
+        Latitudes and longitudes of IPP [degrees]
+    lat_rec, lon_rec : np.ndarray
+        Latitude and longitude of the receiver position [degrees]
     max_degree : int
         Maximum polynomial degree for MoDip terms
 
@@ -36,14 +38,24 @@ def _polynomial_expansion(
     np.ndarray
         Matrix of polynomial expansion terms with shape (n_points, 2 + max_degree)
     """
-    # Wrap to [-180, 180) so stations near the date line get small differences
-    delta_lon = (lon_ipp - lon_rec + 180) % 360 - 180
+    # East offset on the sphere (angular distance × sin(azimuth), degrees) instead of
+    # the longitude difference: about Δlon·cos(lat) near the receiver, so degrees are
+    # not stretched at high latitude, and finite for IPPs beyond the pole.
+    p1, p2 = np.radians(lat_rec), np.radians(lat_ipp)
+    d_lon = np.radians(lon_ipp - lon_rec)
+    psi = np.arccos(
+        np.clip(np.sin(p1) * np.sin(p2) + np.cos(p1) * np.cos(p2) * np.cos(d_lon), -1, 1)
+    )
+    azimuth = np.arctan2(
+        np.sin(d_lon) * np.cos(p2),
+        np.cos(p1) * np.sin(p2) - np.sin(p1) * np.cos(p2) * np.cos(d_lon),
+    )
+    east = np.degrees(psi * np.sin(azimuth))
     delta_modip = modip_ipp - modip_rec
 
-    # Plain polynomial [1, Δlon, Δmodip, ..., Δmodip^max_degree], as in the
-    # reference GG calibration (no distance damping)
+    # Plain polynomial [1, east, Δmodip, ..., Δmodip^max_degree], with no distance damping
     return np.column_stack(
-        [np.ones_like(delta_modip), delta_lon]
+        [np.ones_like(delta_modip), east]
         + [delta_modip**j for j in range(1, max_degree + 1)]
     )
 
@@ -97,7 +109,7 @@ def _preprocessing(
         - mapping: mapping function values
         - gflc_vert: vTEC estimates
         - modip_ipp, modip_rec: MoDip values (IPP and receiver)
-        - lon_rec: receiver longitude [degrees]
+        - lat_rec, lon_rec: receiver latitude and longitude [degrees]
     """
     year = df["epoch"][0].year
 
@@ -107,7 +119,7 @@ def _preprocessing(
         coord_type="geo",
     )
     modip_rec = extract_modip(coords=receiver_position, year=year, coord_type="ecef")[0]
-    _, lon_rec, _ = ecef2geodetic(*receiver_position)
+    lat_rec, lon_rec, _ = ecef2geodetic(*receiver_position)
 
     mapping = _mapping_function(df["ele"].to_numpy(), h_ipp)
     gflc_vert = df["gflc_levelled"].to_numpy() * mapping
@@ -118,6 +130,7 @@ def _preprocessing(
             pl.Series("gflc_vert", gflc_vert),
             pl.Series("modip_ipp", modip_ipp),
             pl.lit(modip_rec).alias("modip_rec"),
+            pl.lit(lat_rec).alias("lat_rec"),
             pl.lit(lon_rec).alias("lon_rec"),
         ]
     ).drop_nans()

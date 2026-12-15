@@ -10,6 +10,8 @@ def test_polynomial_expansion_wraps_longitude_across_dateline():
     terms = _polynomial_expansion(
         modip_ipp=np.array([10.0]),
         modip_rec=np.array([10.0]),
+        lat_ipp=np.array([0.0]),
+        lat_rec=np.array([0.0]),
         lon_ipp=np.array([-179.0]),
         lon_rec=np.array([179.0]),
         max_degree=3,
@@ -18,16 +20,34 @@ def test_polynomial_expansion_wraps_longitude_across_dateline():
 
 
 def test_polynomial_expansion_is_plain_polynomial():
-    """Terms are [1, Δlon, Δmodip, ..., Δmodip^n] with no distance damping,
-    matching the reference GG calibration."""
+    """Terms are [1, east, Δmodip, ..., Δmodip^n] with no distance damping
+    (at the equator the east offset is Δlon)."""
     terms = _polynomial_expansion(
         modip_ipp=np.array([0.9]),
         modip_rec=np.array([0.4]),
+        lat_ipp=np.array([0.0]),
+        lat_rec=np.array([0.0]),
         lon_ipp=np.array([15.0]),
         lon_rec=np.array([12.0]),
         max_degree=4,
     )
     np.testing.assert_allclose(terms[0], [1.0, 3.0, 0.5, 0.25, 0.125, 0.0625])
+
+
+def test_polynomial_expansion_east_offset_at_high_latitude():
+    """Near the receiver the east term is Δlon·cos(lat); a pierce point just
+    beyond the pole is due north (east 0), not 180° away in longitude."""
+    terms = _polynomial_expansion(
+        modip_ipp=np.array([1.0, 1.0]),
+        modip_rec=np.array([1.0, 1.0]),
+        lat_ipp=np.array([60.0, 85.0]),
+        lat_rec=np.array([60.0, 85.0]),
+        lon_ipp=np.array([0.2, 180.0]),
+        lon_rec=np.array([0.0, 0.0]),
+        max_degree=1,
+    )
+    assert terms[0, 1] == pytest.approx(0.1, rel=1e-3)
+    assert terms[1, 1] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_veq_nodes_recover_zenith_tec_with_gradients():
@@ -51,6 +71,8 @@ def test_veq_nodes_recover_zenith_tec_with_gradients():
             "epoch": [t0 + datetime.timedelta(seconds=float(s)) for s in t_s],
             "modip_ipp": 0.8 + d_modip,
             "modip_rec": np.full(n, 0.8),
+            "lat_ipp": np.zeros(n),
+            "lat_rec": np.zeros(n),
             "lon_ipp": 12 + d_lon,
             "lon_rec": np.full(n, 12.0),
             "stec": vtec / 0.5,
@@ -172,6 +194,8 @@ def _two_arcs_per_satellite(noise=0.0, seed=0):
                         "id_arc_valid": arc,
                         "modip_ipp": 0.8 + d_modip,
                         "modip_rec": 0.8,
+                        "lat_ipp": 0.0,
+                        "lat_rec": 0.0,
                         "lon_ipp": 12 + d_lon,
                         "lon_rec": 12.0,
                         "mapping": mapping,
