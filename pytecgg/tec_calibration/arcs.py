@@ -1,6 +1,6 @@
 from warnings import warn
 from datetime import timedelta
-from typing import Optional, Any
+from typing import Optional
 
 import polars as pl
 

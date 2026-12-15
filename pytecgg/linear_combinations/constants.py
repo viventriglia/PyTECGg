@@ -75,20 +75,6 @@ BAND_PAIR_PRIORITY_BY_MODE = {
         for system in set(PHASE_FREQ_PRIORITY) | set(QUALITY_BAND_PAIR_PRIORITY)
     },
 }
-CODE_FREQ_PRIORITY = {
-    "G": [("C2", "C1"), ("C5", "C1")],
-    "E": [("C5", "C1"), ("C7", "C1"), ("C8", "C1")],
-    "C": [
-        ("C7", "C1"),
-        ("C7", "C2"),
-        ("C6", "C1"),
-        ("C6", "C2"),
-        ("C5", "C1"),
-        ("C5", "C2"),
-    ],
-    "R": [("C2", "C1")],
-    "J": [("C2", "C1"), ("C5", "C1")],
-}
 
 # Priorities for channel suffixes
 PHASE_CHAN_PRIORITY = ["C", "L", "S", "I", "Q", "W", "X", "P"]

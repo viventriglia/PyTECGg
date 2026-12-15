@@ -12,16 +12,6 @@ from pytecgg.parsing import read_rinex_obs, read_rinex_nav
 from pytecgg.satellites import prepare_ephemeris, satellite_coordinates
 
 
-# def test_numerical_output(ephemeris_data):
-#     pos, aux = satellite_coordinates(ephemeris_data, "G01", "GPS")
-
-#     assert pos.shape == (3,)
-#     assert aux.shape == (8,)
-
-#     expected_pos = np.array([1.6e7, 1.3e7, 2.1e7])
-#     assert np.allclose(pos, expected_pos, rtol=1e-2)
-
-
 def test_compute_anomalies():
     """Test the computation of mean, eccentric, and true anomalies"""
     ecc = 0.01
