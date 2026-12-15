@@ -13,6 +13,7 @@ from pytecgg.tec_calibration.calibration_preprocessing import (
     _mapping_function,
 )
 from pytecgg.context import GNSSContext
+from pytecgg.tec_calibration.constants import BDS_GEO
 
 
 def _gg_calibration(
@@ -243,6 +244,7 @@ def calculate_tec(
     ctx: GNSSContext,
     max_polynomial_degree: int = 4,
     batch_size_epochs: int = 30,
+    exclude_bds_geo: bool = True,
 ) -> pl.DataFrame:
     """
     Compute slant and vertical TEC (sTEC, vTEC) after per-arc bias estimation.
@@ -261,6 +263,9 @@ def calculate_tec(
     batch_size_epochs : int
         Length of each calibration batch, in minutes (despite the name).
         Default is 30.
+    exclude_bds_geo : bool
+        Leave BeiDou GEO satellites (C01-C05, C59-C62) out of the fit; their
+        rows are kept with null bias, stec and vtec. Default is True.
 
     Returns
     -------
@@ -270,7 +275,8 @@ def calculate_tec(
         - stec: bias-corrected slant TEC
         - vtec: vertical TEC after mapping function correction
     """
-    if df.get_column("id_arc_valid").null_count() == df.shape[0]:
+    df_fit = df.filter(~pl.col("sv").is_in(BDS_GEO)) if exclude_bds_geo else df
+    if df_fit.get_column("id_arc_valid").null_count() == df_fit.shape[0]:
         warnings.warn(
             "No valid arcs found in the DataFrame, calibration cannot be performed. "
             "Try adjusting the arcs extraction parameters or try with another constellation.",
@@ -283,7 +289,7 @@ def calculate_tec(
             ]
         )
 
-    df_clean = _preprocessing(df, receiver_position=ctx.receiver_pos, h_ipp=ctx.h_ipp)
+    df_clean = _preprocessing(df_fit, receiver_position=ctx.receiver_pos, h_ipp=ctx.h_ipp)
     offset_by_arc = _gg_calibration(
         df_clean, batch_length_mins=batch_size_epochs, max_degree=max_polynomial_degree
     )
