@@ -9,7 +9,7 @@ from pytecgg.context import GNSSContext
 
 
 def _add_arc_id(
-    min_arc_duration: timedelta = timedelta(minutes=15),
+    min_arc_duration: timedelta = timedelta(minutes=30),
     receiver_acronym: str = None,
     min_arc_length: Optional[int] = None,
 ) -> list[pl.Expr]:
@@ -24,7 +24,7 @@ def _add_arc_id(
     ----------
     min_arc_duration : timedelta
         Minimum time from the first to the last valid observation of an arc.
-        Default: 15 minutes.
+        Default: 30 minutes.
     receiver_acronym : str, optional
         Acronym of the receiver to prepend to the arc identifier.
         If provided, the arc ID format will be "<receiver>_<sv>_<YYYYMMDD>_<arcnumber>".
@@ -242,7 +242,7 @@ def extract_arcs(
     ctx: GNSSContext,
     threshold_abs: float = 5.0,
     threshold_std: float = 5.0,
-    min_arc_duration: timedelta = timedelta(minutes=15),
+    min_arc_duration: timedelta = timedelta(minutes=30),
     max_gap: Optional[timedelta] = None,
     threshold_jump: float = 10.0,
     level_weighting: Optional[str] = None,
@@ -270,7 +270,7 @@ def extract_arcs(
         Standard deviation multiplier threshold for cycle slips; default is 5.
     min_arc_duration : timedelta, optional
         Minimum time from the first to the last valid observation of an arc,
-        independent of the sampling rate; default is 15 minutes.
+        independent of the sampling rate; default is 30 minutes.
     max_gap : timedelta, optional
         Maximum allowed time gap before declaring Loss-of-Lock.
     threshold_jump : float, optional
