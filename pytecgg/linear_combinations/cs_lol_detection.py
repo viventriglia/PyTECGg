@@ -16,7 +16,7 @@ def detect_cs_lol(
     df: pl.DataFrame,
     system: Literal["G", "E", "C", "R", "J"],
     threshold_std: float = 5.0,
-    threshold_abs: float = 5.0,
+    threshold_abs: float = 1.0,
     max_gap: timedelta = None,
     glonass_freq: Optional[dict[str, int]] = None,
     satellite_freq: Optional[dict[str, tuple[float, float]]] = None,
@@ -31,7 +31,8 @@ def detect_cs_lol(
         df (pl.DataFrame): DataFrame containing GNSS observation data with Melbourne-Wübbena values
         system (Literal["G", "E", "C", "R", "J"]): GNSS system identifier
         threshold_std (float): Threshold in standard deviations for CS detection (default: 5.0)
-        threshold_abs (float): Absolute threshold in meters for CS detection (default: 5.0)
+        threshold_abs (float): Absolute threshold in meters for CS detection (default: 1.0, about one
+            GPS wide-lane cycle)
         max_gap (timedelta): Maximum allowed time gap between observations before declaring
             LoL (default: inferred from df's temporal resolution)
         glonass_freq (dict[str, int], optional): Frequency mapping for GLONASS satellites

@@ -227,7 +227,7 @@ def _level_phase_to_code(df: pl.DataFrame) -> pl.DataFrame:
 def extract_arcs(
     df: pl.DataFrame,
     ctx: GNSSContext,
-    threshold_abs: float = 5.0,
+    threshold_abs: float = 1.0,
     threshold_std: float = 5.0,
     min_arc_duration: timedelta = timedelta(minutes=30),
     max_gap: Optional[timedelta] = None,
@@ -252,7 +252,8 @@ def extract_arcs(
     ctx : GNSSContext
         Execution context containing system configurations and frequency metadata.
     threshold_abs : float, optional
-        Absolute threshold for detecting cycle slips; default is 5.
+        Absolute threshold on the Melbourne-Wübbena jump [m] for detecting
+        cycle slips; default is 1 (about one GPS wide-lane cycle).
     threshold_std : float, optional
         Standard deviation multiplier threshold for cycle slips; default is 5.
     min_arc_duration : timedelta, optional

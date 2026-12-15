@@ -44,7 +44,7 @@ Open the newly created `.env` file, define your external paths and toggle the de
 | `PROCESS_MODE` | String | `DAILY` | Processing mode: `DAILY` (file-by-file) or `STATION_BATCH` (multi-day grouping) |
 | `H_IPP` | Float | `350000` | Height of the Ionospheric Pierce Point (IPP) in meters |
 | `MIN_ELEVATION` | Float | `20` | Minimum satellite elevation angle in degrees |
-| `ARC_THRESHOLD_ABS` | Float | `10` | Absolute threshold for cycle slip/arc detection |
+| `ARC_THRESHOLD_ABS` | Float | `1` | Absolute threshold on the MW jump (metres) for cycle slip detection |
 | `ARC_THRESHOLD_STD` | Float | `10` | Standard deviation threshold for cycle slip/arc detection |
 | `ARC_THRESHOLD_JUMP` | Float | `5` | Jump threshold for continuous phase arc extraction |
 | `ARC_MIN_DURATION` | Float | `60` | Minimum arc duration in minutes, from first to last valid epoch |

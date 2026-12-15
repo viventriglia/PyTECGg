@@ -114,6 +114,15 @@ def test_detect_cs():
     assert cs_detections["epoch"][0] == datetime(2023, 1, 1, 0, 2, 0)
 
 
+def test_detect_cs_default_floor_catches_two_wide_lane_cycles():
+    """A 2 m MW jump (about 2.3 GPS wide-lane cycles) is a slip with the default 1 m floor."""
+    epochs = [datetime(2023, 1, 1) + timedelta(seconds=30 * i) for i in range(8)]
+    mw = [10.0, 10.05, 9.95, 10.0, 10.05, 12.0, 12.05, 11.95]
+    df = pl.DataFrame({"epoch": epochs, "sv": ["G01"] * 8, "mw": mw})
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[5]]
+
+
 def test_detect_lol():
     """Test loss-of-lock detection"""
     df = pl.DataFrame(

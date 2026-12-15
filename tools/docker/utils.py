@@ -23,7 +23,7 @@ PLOT_DPI = int(os.getenv("PLOT_DPI", "300"))
 
 H_IPP = float(os.getenv("H_IPP", "350000"))
 MIN_ELEVATION = float(os.getenv("MIN_ELEVATION", "20"))
-ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "10"))
+ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "1"))
 ARC_THRESHOLD_STD = float(os.getenv("ARC_THRESHOLD_STD", "10"))
 ARC_THRESHOLD_JUMP = float(os.getenv("ARC_THRESHOLD_JUMP", "5"))
 ARC_MIN_DURATION = timedelta(minutes=float(os.getenv("ARC_MIN_DURATION", "60")))
