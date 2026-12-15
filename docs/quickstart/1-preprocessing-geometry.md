@@ -83,6 +83,9 @@ This function appends geographic coordinates (`lat_ipp`, `lon_ipp`) and the mapp
 
 Arcs are extracted after the elevation cut, so that arc lengths and the phase-to-code levelling offset only use samples above `min_elevation`.
 
+!!! note "Run `calculate_ipp` before `extract_arcs`"
+    `extract_arcs` needs the satellite elevation (`ele`) that `calculate_ipp` adds, because the levelling weights each sample by sin²(elevation). Called without it, `extract_arcs` stops with a `ValueError`.
+
 ```python
 from pytecgg.tec_calibration import extract_arcs
 
@@ -94,7 +97,6 @@ df_final = extract_arcs(
     threshold_abs=10,
     threshold_std=10,
     threshold_jump=5,
-    level_weighting="sin2",
 )
 ```
 
@@ -103,7 +105,7 @@ df_final = extract_arcs(
 - `threshold_jump`: tolerance for detecting and correcting residual jumps within an arc.
 - `min_arc_duration`: minimum time span of an arc, as a `timedelta` (default 30 minutes), so the same setting holds at any sampling rate; shorter arcs get no `id_arc_valid`. It replaces `min_arc_length` (a number of epochs), which still works but is deprecated.
 - `max_gap`: can be explicitly set or automatically inferred from the data; if the time gap between consecutive epochs becomes too large, a loss-of-lock is declared.
-- `level_weighting`: `None` (default) levels each arc with the plain mean of phase − code; `"sin2"` weights each sample by sin²(elevation), down-weighting noisy low-elevation code. Requires the `ele` column from `calculate_ipp`.
+- Levelling: each arc's phase is shifted onto its code by the mean of phase − code weighted by sin²(elevation), so noisy low-elevation code counts less. This needs the `ele` column from `calculate_ipp`. The old `level_weighting` argument is deprecated and ignored.
 
 ## Wrapping up 🏁
 

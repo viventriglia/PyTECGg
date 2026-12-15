@@ -94,7 +94,6 @@ def run_calibration_pipeline(
         threshold_std=ARC_THRESHOLD_STD,
         threshold_jump=ARC_THRESHOLD_JUMP,
         min_arc_duration=ARC_MIN_DURATION,
-        level_weighting="sin2",
     )
 
     df_tec = calculate_tec(df_final, ctx=ctx)

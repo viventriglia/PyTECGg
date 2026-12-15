@@ -76,7 +76,7 @@ df_geom = calculate_ipp(
     df_lc.join(df_coords, on=["sv", "epoch"], how="left"), ctx, min_elevation=20
 )
 df_arcs = extract_arcs(
-    df_geom, ctx, min_arc_duration=timedelta(hours=1), level_weighting="sin2"
+    df_geom, ctx, min_arc_duration=timedelta(hours=1)
 )
 
 # Final calibrated products

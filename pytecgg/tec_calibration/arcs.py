@@ -162,14 +162,14 @@ def _remove_cs_jumps(df: pl.DataFrame, threshold_jump: float = 10.0) -> pl.DataF
     return df_.drop(pl.col("^_.*$"))
 
 
-def _level_phase_to_code(
-    df: pl.DataFrame, weighting: Optional[str] = None
-) -> pl.DataFrame:
+def _level_phase_to_code(df: pl.DataFrame) -> pl.DataFrame:
     """
     Level phase measurements to code measurements within valid arcs
 
     For each valid arc, the function computes the mean difference between
-    phase and code linear combinations and adjusts the phase measurements accordingly.
+    phase and code linear combinations, weighting each sample by sin²(elevation)
+    (the inverse of the code noise variance), and adjusts the phase
+    measurements accordingly.
 
     Parameters
     ----------
@@ -178,23 +178,13 @@ def _level_phase_to_code(
         - id_arc_valid: Valid arc identifiers
         - gflc_phase_fix: Fixed phase linear combination
         - gflc_code: Code linear combination
-        - ele: Satellite elevation [degrees] (only if `weighting="sin2"`)
-    weighting : str, optional
-        None for a plain mean; "sin2" weights each sample by sin²(ele), the
-        inverse of the code noise variance.
+        - ele: Satellite elevation [degrees]
 
     Returns
     -------
     pl.DataFrame
         DataFrame with leveled phase column added
     """
-    if weighting not in (None, "sin2"):
-        raise ValueError(f"weighting must be None or 'sin2', got {weighting!r}")
-    if weighting == "sin2" and "ele" not in df.columns:
-        raise ValueError(
-            "weighting='sin2' requires an 'ele' column: run calculate_ipp before extract_arcs."
-        )
-
     if "gflc_phase_fix" not in df.columns or "gflc_code" not in df.columns:
         warn(
             "Both 'gflc_phase_fix' and 'gflc_code' must be present in DataFrame columns to level phase to code."
@@ -205,20 +195,17 @@ def _level_phase_to_code(
         (pl.col("gflc_phase_fix") - pl.col("gflc_code")).alias("_phase_code_diff")
     )
 
-    if weighting == "sin2":
-        # null weight where the diff is null, so it drops out of the denominator too
-        w = (
-            pl.when(pl.col("_phase_code_diff").is_not_null())
-            .then(pl.col("ele").radians().sin() ** 2)
-            .otherwise(None)
-        )
-        arc_offset = (w * pl.col("_phase_code_diff")).sum().over(
-            "id_arc_valid"
-        ) / w.sum().over("id_arc_valid")
-    else:
-        arc_offset = pl.col("_phase_code_diff").mean().over("id_arc_valid")
+    # null weight where the diff is null, so it drops out of the denominator too
+    w = (
+        pl.when(pl.col("_phase_code_diff").is_not_null())
+        .then(pl.col("ele").radians().sin() ** 2)
+        .otherwise(None)
+    )
+    arc_offset = (w * pl.col("_phase_code_diff")).sum().over("id_arc_valid") / w.sum().over(
+        "id_arc_valid"
+    )
 
-    # Calculate the (weighted) mean of (phase - code) over each valid arc
+    # Calculate the sin²(elevation)-weighted mean of (phase - code) over each valid arc
     df_ = df_.with_columns(
         pl.when(pl.col("id_arc_valid").is_not_null())
         .then(arc_offset)
@@ -256,7 +243,7 @@ def extract_arcs(
     2. Identifies valid arcs, discarding short ones.
     3. Removes cycle-slip jumps within valid arcs.
     4. Corrects significant jumps between consecutive epochs.
-    5. Calculates arc-levelled GFLC values.
+    5. Calculates arc-levelled GFLC values (sin²(elevation)-weighted).
 
     Parameters
     ----------
@@ -276,9 +263,9 @@ def extract_arcs(
     threshold_jump : float, optional
         Threshold for detecting significant jumps between epochs; default is 10.
     level_weighting : str, optional
-        Weighting of the per-arc phase-to-code levelling offset: None (plain
-        mean, default) or "sin2" (sin²(elevation) weights; requires `ele`,
-        i.e. calling `calculate_ipp` before `extract_arcs`).
+        Deprecated and ignored: the phase-to-code levelling offset is always
+        weighted by sin²(elevation), which needs the `ele` column (call
+        `calculate_ipp` before `extract_arcs`).
     min_arc_length : int, optional
         Deprecated, use `min_arc_duration`. Minimum number of valid epochs;
         when given it is used instead of `min_arc_duration`.
@@ -288,6 +275,18 @@ def extract_arcs(
     pl.DataFrame
         DataFrame with arc identifiers and levelled GFLC values.
     """
+    if "ele" not in df.columns:
+        raise ValueError(
+            "extract_arcs needs an 'ele' column for the sin²(elevation) levelling: "
+            "run calculate_ipp before extract_arcs."
+        )
+    if level_weighting is not None:
+        warn(
+            "`level_weighting` is deprecated and ignored: levelling always uses "
+            "sin²(elevation) weights.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     if min_arc_length is not None:
         warn(
             "`min_arc_length` (epochs) is deprecated, use `min_arc_duration` "
@@ -360,4 +359,4 @@ def extract_arcs(
     # Apply corrections to the linear combinations and perform phase-to-code levelling
     df_lc_arcs_fix = _remove_cs_jumps(df=df_lc_arcs, threshold_jump=threshold_jump)
 
-    return _level_phase_to_code(df=df_lc_arcs_fix, weighting=level_weighting)
+    return _level_phase_to_code(df=df_lc_arcs_fix)
