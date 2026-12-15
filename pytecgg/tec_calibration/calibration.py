@@ -1,6 +1,6 @@
 import datetime
 import warnings
-from typing import Optional
+from typing import Literal, Optional
 
 import numpy as np
 import polars as pl
@@ -15,6 +15,13 @@ from pytecgg.tec_calibration.calibration_preprocessing import (
 )
 from pytecgg.context import GNSSContext
 from pytecgg.tec_calibration.constants import BDS_GEO
+
+BiasModel = Literal["arc", "satellite", "hybrid"]
+# Spread [slant TECU] allowed between the arc biases of one satellite in "hybrid"
+# mode. Chosen on co-located receivers over two months (May and October 2024)
+# at low, mid and high latitude: it improved their agreement in every band,
+# storm days included, while 0.1 helped more at low latitude but hurt at high.
+_HYBRID_SIGMA = 0.5
 
 
 def _batch_minutes(
@@ -38,6 +45,7 @@ def _gg_calibration(
     df_clean: pl.DataFrame,
     batch_length_mins: float = 15,
     max_degree: int = 4,
+    bias_model: BiasModel = "arc",
 ) -> dict[str, float]:
     """
     Calibrate GNSS arcs using polynomial expansion and batch QR decomposition.
@@ -58,12 +66,24 @@ def _gg_calibration(
         Length in minutes of the calibration batch. Default is 15.
     max_degree : int, optional
         Maximum degree of the polynomial expansion. Default is 4.
+    bias_model : {"arc", "satellite", "hybrid"}, optional
+        "arc": one free bias per arc. "satellite": one bias per satellite,
+        shared by all its arcs (needs the `sv` column). "hybrid": arc biases
+        pulled towards a value shared by the satellite's arcs, by pseudo-
+        observations (b_arc - c_sat) / _HYBRID_SIGMA = 0 weighted against the
+        data noise estimated from the batch residuals. Default is "arc".
 
     Returns
     -------
     dict[str, float]
         Dictionary mapping arc identifiers to estimated biases.
     """
+    if bias_model not in ("arc", "satellite", "hybrid"):
+        raise ValueError(
+            f"bias_model must be 'arc', 'satellite' or 'hybrid', got {bias_model!r}"
+        )
+    # Unknown each observation's bias belongs to: its arc, or its satellite
+    key = "sv" if bias_model == "satellite" else "id_arc_valid"
 
     df_clean = df_clean.sort(by="epoch")
     n_coeffs = max_degree + 2
@@ -79,8 +99,9 @@ def _gg_calibration(
     int_mat_list = []
     int_arcs_list = []
     known_terms_list = []
+    rss, dof = 0.0, 0
 
-    list_all_used_arcs = df_clean["id_arc_valid"].unique(maintain_order=True).to_numpy()
+    list_all_used_arcs = df_clean[key].unique(maintain_order=True).to_numpy()
 
     for int_idx_ in range(int_number):
         start_time = int_starts[int_idx_]
@@ -94,7 +115,7 @@ def _gg_calibration(
             continue
 
         arc_list_interval, equation_arc_idx = np.unique(
-            int_df["id_arc_valid"], return_inverse=True
+            int_df[key], return_inverse=True
         )
 
         poly_coeffs_matrix = _polynomial_expansion(
@@ -123,6 +144,12 @@ def _gg_calibration(
         AA = np.hstack([poly_coeffs_matrix, mapping_f_matrix, gflc_vert_col])
 
         triang_mat = qr(AA, mode="r")[0]
+
+        # Diagonal element of the known-term column = norm of the batch residual
+        n_cols = triang_mat.shape[1]
+        if triang_mat.shape[0] >= n_cols:
+            rss += triang_mat[n_cols - 1, -1] ** 2
+            dof += int_df.height - (n_cols - 1)
 
         # Extract sub-matrices containing arc biases and known terms
         int_mat = triang_mat[n_coeffs : triang_mat.shape[1] - 1, n_coeffs:-1]
@@ -160,6 +187,25 @@ def _gg_calibration(
 
     known_terms_full_vec = np.vstack(known_terms_list)
 
+    if bias_model == "hybrid":
+        # One extra unknown per satellite, and one pseudo-observation per arc
+        arc_sv = dict(df_clean.select("id_arc_valid", "sv").unique().iter_rows())
+        sats = sorted({arc_sv[arc] for arc in list_all_used_arcs})
+        sat_idx = {sv: i for i, sv in enumerate(sats)}
+        lam = np.sqrt(rss / dof) / _HYBRID_SIGMA if dof > 0 else 1.0 / _HYBRID_SIGMA
+        pseudo = np.zeros((num_all_arcs, num_all_arcs + len(sats)))
+        pseudo[np.arange(num_all_arcs), np.arange(num_all_arcs)] = lam
+        pseudo[
+            np.arange(num_all_arcs),
+            [num_all_arcs + sat_idx[arc_sv[arc]] for arc in list_all_used_arcs],
+        ] = -lam
+        full_arcbias_mat = np.vstack(
+            [np.hstack([full_arcbias_mat, np.zeros((total_rows, len(sats)))]), pseudo]
+        )
+        known_terms_full_vec = np.vstack(
+            [known_terms_full_vec, np.zeros((num_all_arcs, 1))]
+        )
+
     global_system_matrix = np.hstack([full_arcbias_mat, known_terms_full_vec])
     full_triang_mat = qr(global_system_matrix, mode="r")[0]
 
@@ -181,6 +227,13 @@ def _gg_calibration(
     # Solve the linear system (upper triangular)
     arc_biases = solve(unknowns_mat, known_term_vec)
 
+    if bias_model == "satellite":
+        sat_bias = dict(zip(list_all_used_arcs, arc_biases))
+        return {
+            arc: sat_bias[sv]
+            for arc, sv in df_clean.select("id_arc_valid", "sv").unique().iter_rows()
+        }
+    # In "hybrid" the satellite values come after the arcs and are not returned
     return {arc_id: bias for arc_id, bias in zip(list_all_used_arcs, arc_biases)}
 
 
@@ -264,6 +317,7 @@ def calculate_tec(
     batch_duration: datetime.timedelta = datetime.timedelta(minutes=30),
     exclude_bds_geo: bool = True,
     batch_size_epochs: Optional[int] = None,
+    bias_model: BiasModel = "hybrid",
 ) -> pl.DataFrame:
     """
     Compute slant and vertical TEC (sTEC, vTEC) after per-arc bias estimation.
@@ -287,6 +341,15 @@ def calculate_tec(
     batch_size_epochs : int, optional
         Deprecated, use `batch_duration`. Batch length in minutes (despite
         the name); when given it is used instead of `batch_duration`.
+    bias_model : {"hybrid", "arc", "satellite"}
+        How the arc biases of one satellite relate (each arc's bias is the
+        satellite and receiver instrumental biases plus its own levelling
+        error):
+        - "arc": every arc gets its own free bias.
+        - "satellite": all arcs of a satellite share one bias over the input.
+        - "hybrid" (default): each arc keeps its own bias, pulled towards a
+          value shared by the satellite's arcs; arcs poorly constrained by the
+          data (short, noisy) move most.
 
     Returns
     -------
@@ -297,6 +360,10 @@ def calculate_tec(
         - vtec: vertical TEC after mapping function correction
     """
     batch_mins = _batch_minutes(batch_duration, batch_size_epochs)
+    if bias_model not in ("arc", "satellite", "hybrid"):
+        raise ValueError(
+            f"bias_model must be 'arc', 'satellite' or 'hybrid', got {bias_model!r}"
+        )
     df_fit = df.filter(~pl.col("sv").is_in(BDS_GEO)) if exclude_bds_geo else df
     if df_fit.get_column("id_arc_valid").null_count() == df_fit.shape[0]:
         warnings.warn(
@@ -313,7 +380,10 @@ def calculate_tec(
 
     df_clean = _preprocessing(df_fit, receiver_position=ctx.receiver_pos, h_ipp=ctx.h_ipp)
     offset_by_arc = _gg_calibration(
-        df_clean, batch_length_mins=batch_mins, max_degree=max_polynomial_degree
+        df_clean,
+        batch_length_mins=batch_mins,
+        max_degree=max_polynomial_degree,
+        bias_model=bias_model,
     )
 
     map_ = pl.DataFrame(

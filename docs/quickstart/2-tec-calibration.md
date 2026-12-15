@@ -21,7 +21,8 @@ df_calibrated = calculate_tec(
     df_final, 
     ctx=ctx,
     max_polynomial_degree=4,
-    batch_duration=timedelta(minutes=30)
+    batch_duration=timedelta(minutes=30),
+    bias_model="hybrid",
 )
 ```
 
@@ -29,7 +30,18 @@ Calibration Parameters:
 
 - `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 4.
 - `batch_duration`: length of each batch, as a `timedelta`; smaller batches track bias variations more closely, while larger ones offer more stability; default is 30 minutes. It replaces `batch_size_epochs` (minutes, despite the name), which still works but is deprecated.
+- `bias_model`: how the biases of one satellite's arcs relate to each other (see below); default is `"hybrid"`.
 - `exclude_bds_geo`: leave BeiDou geostationary satellites (C01–C05, C59–C62) out of the fit; default is `True`. Their pierce points barely move, so the fit cannot tell their bias apart from the TEC above them, and including them degrades the biases of every other satellite. Their rows are kept, with null `bias`, `stec` and `vtec`.
+
+## Bias model 🧩
+
+Each arc's bias is the sum of the satellite and receiver instrumental biases, which are the same for every arc of that satellite through the day, and of the arc's own levelling error, which is not. `bias_model` sets how much the arcs of one satellite are allowed to differ:
+
+- `"arc"`: every arc gets its own free bias. Nothing is assumed about the arcs of a satellite; short or noisy arcs can absorb part of the ionosphere into their bias.
+- `"satellite"`: all arcs of a satellite share one bias over the whole input. No levelling error is allowed for, so a single bad arc (a missed cycle slip, strong irregularities) shifts that satellite's bias for the whole period; best suited to clean data.
+- `"hybrid"` (default): each arc keeps its own bias, pulled towards a value shared by the satellite's arcs. Arcs that the data constrain well (long, clean) barely move, while short or noisy ones move most. The allowed spread is fixed at 0.5 TECU (slant), weighted against the noise measured in each fit, so it needs no tuning per station.
+
+`"arc"` is the model PyTECGg used up to 1.6.0. The observables used for a satellite never change within a run, so all its arcs share the same instrumental biases.
 
 ## Vertical Equivalent ↕️
 

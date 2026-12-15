@@ -144,3 +144,71 @@ def test_calculate_tec_batch_duration_and_deprecated_batch_size(monkeypatch):
     assert seen == [7.5, 15.0]
     with pytest.raises(ValueError):
         calibration.calculate_tec(df, ctx, batch_duration=datetime.timedelta(0))
+
+
+def _two_arcs_per_satellite(noise=0.0, seed=0):
+    """4 satellites x 2 arcs over 2 hours: vTEC = smooth field + mapping * arc bias.
+    Arcs of one satellite share a bias of 5 * index, plus +-0.5 levelling error."""
+    import datetime
+
+    import polars as pl
+
+    rng = np.random.default_rng(seed)
+    t0 = datetime.datetime(2024, 5, 1)
+    rows, true = [], {}
+    for k, sv in enumerate(["G01", "G02", "E03", "E04"]):
+        for j, (start, end) in enumerate([(0, 3600), (3600, 7200)]):
+            arc = f"{sv}_{j}"
+            true[arc] = 5.0 * k + (0.5 if j else -0.5)
+            for s in range(start, end, 30):
+                ph = s / 7200 * np.pi + k
+                d_lon, d_modip = 6 * np.sin(ph + k), 0.08 * np.cos(1.3 * ph + k)
+                mapping = 0.6 + 0.35 * np.sin(ph + 0.5 * k) ** 2
+                vert = 10 + 0.2 * d_lon + 30 * d_modip + mapping * true[arc]
+                rows.append(
+                    {
+                        "epoch": t0 + datetime.timedelta(seconds=s),
+                        "sv": sv,
+                        "id_arc_valid": arc,
+                        "modip_ipp": 0.8 + d_modip,
+                        "modip_rec": 0.8,
+                        "lon_ipp": 12 + d_lon,
+                        "lon_rec": 12.0,
+                        "mapping": mapping,
+                        "gflc_vert": vert + noise * rng.standard_normal(),
+                    }
+                )
+    return pl.DataFrame(rows), true
+
+
+def test_gg_calibration_bias_models():
+    """arc recovers each arc's bias; satellite gives one bias per satellite;
+    hybrid lies in between, pulling the arcs of a satellite together."""
+    from pytecgg.tec_calibration.calibration import _gg_calibration
+
+    df, true = _two_arcs_per_satellite()
+    arc = _gg_calibration(df, batch_length_mins=30, max_degree=4, bias_model="arc")
+    # arc biases are defined up to a common constant shared with the field
+    shift = np.mean([arc[a] - true[a] for a in true])
+    assert max(abs(arc[a] - true[a] - shift) for a in true) < 1e-6
+
+    noisy, _ = _two_arcs_per_satellite(noise=0.3)
+    fits = {
+        m: _gg_calibration(noisy, batch_length_mins=30, max_degree=4, bias_model=m)
+        for m in ("arc", "hybrid", "satellite")
+    }
+    spread = {
+        m: np.mean([abs(b[f"{sv}_1"] - b[f"{sv}_0"]) for sv in ("G01", "G02", "E03", "E04")])
+        for m, b in fits.items()
+    }
+    assert spread["satellite"] == 0.0
+    assert 0.0 < spread["hybrid"] < spread["arc"]
+
+
+def test_calculate_tec_rejects_unknown_bias_model():
+    import polars as pl
+
+    from pytecgg.tec_calibration import calibration
+
+    with pytest.raises(ValueError, match="bias_model"):
+        calibration.calculate_tec(pl.DataFrame(), None, bias_model="sat")
