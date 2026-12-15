@@ -21,7 +21,7 @@ SAVE_STATIC_PLOTS = os.getenv("SAVE_STATIC_PLOTS", "True").lower() == "true"
 SAVE_INTERACTIVE_PLOTS = os.getenv("SAVE_INTERACTIVE_PLOTS", "False").lower() == "true"
 PLOT_DPI = int(os.getenv("PLOT_DPI", "300"))
 
-H_IPP = float(os.getenv("H_IPP", "350000"))
+H_IPP = float(os.getenv("H_IPP", "450000"))
 MIN_ELEVATION = float(os.getenv("MIN_ELEVATION", "20"))
 ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "1"))
 ARC_THRESHOLD_STD = float(os.getenv("ARC_THRESHOLD_STD", "10"))

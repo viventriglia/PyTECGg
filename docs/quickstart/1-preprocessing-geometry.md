@@ -66,7 +66,7 @@ df_geom = df_lc.join(df_coords, on=["sv", "epoch"], how="left")
 
 ## Ionospheric Pierce Point (IPP) 📌
 
-The IPP is the theoretical intersection between the satellite–receiver line of sight and a thin-shell ionospheric model at the altitude defined in the `GNSSContext` (default: 350 km).
+The IPP is the theoretical intersection between the satellite–receiver line of sight and a thin-shell ionospheric model at the altitude defined in the `GNSSContext` (default: 450 km).
 
 ```python
 from pytecgg.satellites import calculate_ipp
