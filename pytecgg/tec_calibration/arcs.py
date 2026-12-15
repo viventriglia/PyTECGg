@@ -9,35 +9,49 @@ from pytecgg.context import GNSSContext
 
 
 def _add_arc_id(
-    min_arc_length: int = 30, receiver_acronym: str = None
+    min_arc_duration: timedelta = timedelta(minutes=30),
+    receiver_acronym: str = None,
+    min_arc_length: Optional[int] = None,
 ) -> list[pl.Expr]:
     """
     Identify continuous TEC arcs in GNSS observations
 
     Arcs are defined as sequences of observations without loss-of-lock events.
     Cycle slips do not break arcs, as they can be repaired in subsequent processing.
-    Arcs shorter than the minimum length (in epochs) are discarded.
+    Arcs shorter than the minimum duration are discarded.
 
     Parameters:
     ----------
-    min_arc_length : int
-        Minimum number of consecutive valid observations required for an arc to be considered valid.
-        Default: 30 epochs.
+    min_arc_duration : timedelta
+        Minimum time from the first to the last valid observation of an arc.
+        Default: 30 minutes.
     receiver_acronym : str, optional
         Acronym of the receiver to prepend to the arc identifier.
         If provided, the arc ID format will be "<receiver>_<sv>_<YYYYMMDD>_<arcnumber>".
         Otherwise, the format will be "<sv>_<YYYYMMDD>_<arcnumber>".
         Default: None.
+    min_arc_length : int, optional
+        Deprecated: minimum number of valid epochs, used instead of
+        `min_arc_duration` when given.
 
     Returns:
     -------
     list[pl.Expr]
         List of Polars expressions representing:
         - id_arc: Arc identifier
-        - id_arc_valid: Valid arc identifier (None for arcs shorter than `min_arc_length`)
+        - id_arc_valid: Valid arc identifier (None for arcs shorter than the minimum)
     """
     _id_arc = pl.col("is_loss_of_lock").cum_sum().over("sv") + 1
-    _arc_length = pl.col("gflc_code").is_not_null().sum().over(["sv", _id_arc])
+    if min_arc_length is not None:
+        _long_enough = (
+            pl.col("gflc_code").is_not_null().sum().over(["sv", _id_arc])
+            >= min_arc_length
+        )
+    else:
+        _valid_epoch = pl.when(pl.col("gflc_code").is_not_null()).then(pl.col("epoch"))
+        _long_enough = (
+            _valid_epoch.max() - _valid_epoch.min()
+        ).over(["sv", _id_arc]) >= min_arc_duration
     _arc_start_date = pl.col("epoch").min().over(["sv", _id_arc]).dt.strftime("%Y%m%d")
     _id_arc = _id_arc.cast(pl.Int64).cast(pl.Utf8).str.zfill(3)
 
@@ -56,7 +70,7 @@ def _add_arc_id(
             _arc_start_date,
             _id_arc,
         )
-    id_arc_valid = pl.when(_arc_length >= min_arc_length).then(id_arc).otherwise(None)
+    id_arc_valid = pl.when(_long_enough).then(id_arc).otherwise(None)
 
     return [id_arc.alias("id_arc"), id_arc_valid.alias("id_arc_valid")]
 
@@ -228,10 +242,11 @@ def extract_arcs(
     ctx: GNSSContext,
     threshold_abs: float = 5.0,
     threshold_std: float = 5.0,
-    min_arc_length: int = 30,
+    min_arc_duration: timedelta = timedelta(minutes=30),
     max_gap: Optional[timedelta] = None,
     threshold_jump: float = 10.0,
     level_weighting: Optional[str] = None,
+    min_arc_length: Optional[int] = None,
 ) -> pl.DataFrame:
     """
     Extract continuous TEC arcs and fix GNSS linear combinations for multiple constellations.
@@ -253,8 +268,9 @@ def extract_arcs(
         Absolute threshold for detecting cycle slips; default is 5.
     threshold_std : float, optional
         Standard deviation multiplier threshold for cycle slips; default is 5.
-    min_arc_length : int, optional
-        Minimum number of consecutive valid observations for an arc; default is 30.
+    min_arc_duration : timedelta, optional
+        Minimum time from the first to the last valid observation of an arc,
+        independent of the sampling rate; default is 30 minutes.
     max_gap : timedelta, optional
         Maximum allowed time gap before declaring Loss-of-Lock.
     threshold_jump : float, optional
@@ -263,12 +279,23 @@ def extract_arcs(
         Weighting of the per-arc phase-to-code levelling offset: None (plain
         mean, default) or "sin2" (sin²(elevation) weights; requires `ele`,
         i.e. calling `calculate_ipp` before `extract_arcs`).
+    min_arc_length : int, optional
+        Deprecated, use `min_arc_duration`. Minimum number of valid epochs;
+        when given it is used instead of `min_arc_duration`.
 
     Returns
     -------
     pl.DataFrame
         DataFrame with arc identifiers and levelled GFLC values.
     """
+    if min_arc_length is not None:
+        warn(
+            "`min_arc_length` (epochs) is deprecated, use `min_arc_duration` "
+            "(a timedelta) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+
     cs_results = []
 
     # Iterate through systems defined in the context to handle constellation-specific noise/frequencies
@@ -309,7 +336,11 @@ def extract_arcs(
     # assign unique arc identifiers
     df_all_cs = pl.concat(cs_results)
     df_lc_arcs = df.join(df_all_cs, on=["epoch", "sv"], how="left").with_columns(
-        _add_arc_id(min_arc_length=min_arc_length, receiver_acronym=ctx.receiver_name)
+        _add_arc_id(
+            min_arc_duration=min_arc_duration,
+            receiver_acronym=ctx.receiver_name,
+            min_arc_length=min_arc_length,
+        )
     )
 
     # Drop loss-of-lock and null-LC epochs before fixing.  Arc IDs are already

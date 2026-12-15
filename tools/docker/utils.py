@@ -2,7 +2,7 @@ import os
 import logging
 import warnings
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from importlib.metadata import version
 
 import matplotlib.pyplot as plt
@@ -26,7 +26,7 @@ MIN_ELEVATION = float(os.getenv("MIN_ELEVATION", "20"))
 ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "10"))
 ARC_THRESHOLD_STD = float(os.getenv("ARC_THRESHOLD_STD", "10"))
 ARC_THRESHOLD_JUMP = float(os.getenv("ARC_THRESHOLD_JUMP", "5"))
-ARC_MIN_LENGTH = int(os.getenv("ARC_MIN_LENGTH", "120"))
+ARC_MIN_DURATION = timedelta(minutes=float(os.getenv("ARC_MIN_DURATION", "60")))
 
 INPUT_DIR = Path("/data/input")
 OUTPUT_DIR = Path("/data/output")

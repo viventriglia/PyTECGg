@@ -1,5 +1,6 @@
 import datetime
 import warnings
+from typing import Optional
 
 import numpy as np
 import polars as pl
@@ -16,9 +17,26 @@ from pytecgg.context import GNSSContext
 from pytecgg.tec_calibration.constants import BDS_GEO
 
 
+def _batch_minutes(
+    batch_duration: datetime.timedelta, batch_size_epochs: Optional[int]
+) -> float:
+    """Batch length in minutes, honouring the deprecated `batch_size_epochs`."""
+    if batch_size_epochs is not None:
+        warnings.warn(
+            "`batch_size_epochs` is deprecated, use `batch_duration` "
+            "(a timedelta) instead.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        return float(batch_size_epochs)
+    if batch_duration <= datetime.timedelta(0):
+        raise ValueError("`batch_duration` must be positive.")
+    return batch_duration.total_seconds() / 60
+
+
 def _gg_calibration(
     df_clean: pl.DataFrame,
-    batch_length_mins: int = 15,
+    batch_length_mins: float = 15,
     max_degree: int = 4,
 ) -> dict[str, float]:
     """
@@ -36,7 +54,7 @@ def _gg_calibration(
         - modip_ipp, modip_rec: MoDip parameters
         - lon_ipp, lon_rec: longitudes
         - id_arc_valid: validated arc identifiers
-    batch_length_mins : int, optional
+    batch_length_mins : float, optional
         Length in minutes of the calibration batch. Default is 15.
     max_degree : int, optional
         Maximum degree of the polynomial expansion. Default is 4.
@@ -54,7 +72,7 @@ def _gg_calibration(
     interval_td = datetime.timedelta(minutes=batch_length_mins)
 
     int_starts = pl.datetime_range(
-        start=min_time, end=max_time, interval=f"{batch_length_mins}m", eager=True
+        start=min_time, end=max_time, interval=interval_td, eager=True
     ).alias("epoch")
     int_number = len(int_starts)
 
@@ -169,7 +187,7 @@ def _gg_calibration(
 def _estimate_veq_nodes(
     df_clean: pl.DataFrame,
     max_degree: int = 4,
-    batch_length_mins: int = 30,
+    batch_length_mins: float = 30,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Zenith TEC (vEq) at time nodes, as in the reference GG calibration.
@@ -187,7 +205,7 @@ def _estimate_veq_nodes(
         Preprocessed DataFrame with finite `stec`.
     max_degree : int
         Polynomial degree.
-    batch_length_mins : int
+    batch_length_mins : float
         Node spacing (in minutes).
 
     Returns
@@ -243,8 +261,9 @@ def calculate_tec(
     df: pl.DataFrame,
     ctx: GNSSContext,
     max_polynomial_degree: int = 4,
-    batch_size_epochs: int = 30,
+    batch_duration: datetime.timedelta = datetime.timedelta(minutes=30),
     exclude_bds_geo: bool = True,
+    batch_size_epochs: Optional[int] = None,
 ) -> pl.DataFrame:
     """
     Compute slant and vertical TEC (sTEC, vTEC) after per-arc bias estimation.
@@ -260,12 +279,14 @@ def calculate_tec(
         Execution context containing receiver position and IPP height.
     max_polynomial_degree : int
         Maximum degree of polynomial expansion used in calibration.
-    batch_size_epochs : int
-        Length of each calibration batch, in minutes (despite the name).
-        Default is 30.
+    batch_duration : datetime.timedelta
+        Length of each calibration batch. Default is 30 minutes.
     exclude_bds_geo : bool
         Leave BeiDou GEO satellites (C01-C05, C59-C62) out of the fit; their
         rows are kept with null bias, stec and vtec. Default is True.
+    batch_size_epochs : int, optional
+        Deprecated, use `batch_duration`. Batch length in minutes (despite
+        the name); when given it is used instead of `batch_duration`.
 
     Returns
     -------
@@ -275,6 +296,7 @@ def calculate_tec(
         - stec: bias-corrected slant TEC
         - vtec: vertical TEC after mapping function correction
     """
+    batch_mins = _batch_minutes(batch_duration, batch_size_epochs)
     df_fit = df.filter(~pl.col("sv").is_in(BDS_GEO)) if exclude_bds_geo else df
     if df_fit.get_column("id_arc_valid").null_count() == df_fit.shape[0]:
         warnings.warn(
@@ -291,7 +313,7 @@ def calculate_tec(
 
     df_clean = _preprocessing(df_fit, receiver_position=ctx.receiver_pos, h_ipp=ctx.h_ipp)
     offset_by_arc = _gg_calibration(
-        df_clean, batch_length_mins=batch_size_epochs, max_degree=max_polynomial_degree
+        df_clean, batch_length_mins=batch_mins, max_degree=max_polynomial_degree
     )
 
     map_ = pl.DataFrame(
@@ -320,7 +342,8 @@ def calculate_vertical_equivalent(
     df_calibrated: pl.DataFrame,
     ctx: GNSSContext,
     max_polynomial_degree: int = 4,
-    batch_size_epochs: int = 30,
+    batch_duration: datetime.timedelta = datetime.timedelta(minutes=30),
+    batch_size_epochs: Optional[int] = None,
 ) -> pl.DataFrame:
     """
     Compute the Vertical Equivalent (VEq) series at the station zenith,
@@ -328,7 +351,7 @@ def calculate_vertical_equivalent(
 
     Follows the reference GG calibration: the calibrated vertical TEC is fitted
     with the polynomial model, whose coefficients are interpolated linearly in
-    time between nodes `batch_size_epochs` minutes apart. VEq at each node is
+    time between nodes `batch_duration` apart. VEq at each node is
     the model at the receiver, and a natural cubic spline through the node
     values gives VEq at every epoch. Epochs outside the first and last node
     constrained by data get null.
@@ -341,15 +364,19 @@ def calculate_vertical_equivalent(
         Context with receiver position and IPP height.
     max_polynomial_degree : int, optional
         Same degree used for calibration. Default is 4.
+    batch_duration : datetime.timedelta, optional
+        Spacing of the time nodes. Default is 30 minutes (the reference GG
+        calibration uses 15).
     batch_size_epochs : int, optional
-        Spacing of the time nodes, in minutes. Default is 30 (the reference
-        GG calibration uses 15).
+        Deprecated, use `batch_duration`. Node spacing in minutes (despite
+        the name); when given it is used instead of `batch_duration`.
 
     Returns
     -------
     pl.DataFrame
         DataFrame with an additional 'veq' column.
     """
+    batch_mins = _batch_minutes(batch_duration, batch_size_epochs)
     df_prep = _preprocessing(
         df_calibrated.filter(pl.col("stec").is_finite()),
         receiver_position=ctx.receiver_pos,
@@ -359,7 +386,7 @@ def calculate_vertical_equivalent(
         return df_calibrated.with_columns(pl.lit(None, dtype=pl.Float64).alias("veq"))
 
     node_t, node_veq = _estimate_veq_nodes(
-        df_prep, max_degree=max_polynomial_degree, batch_length_mins=batch_size_epochs
+        df_prep, max_degree=max_polynomial_degree, batch_length_mins=batch_mins
     )
     if node_t.size < 2:
         return df_calibrated.with_columns(pl.lit(None, dtype=pl.Float64).alias("veq"))
