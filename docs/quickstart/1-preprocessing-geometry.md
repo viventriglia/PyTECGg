@@ -83,6 +83,9 @@ This function appends geographic coordinates (`lat_ipp`, `lon_ipp`) and the mapp
 
 Arcs are extracted after the elevation cut, so that arc lengths and the phase-to-code levelling offset only use samples above `min_elevation`.
 
+!!! note "Run `calculate_ipp` before `extract_arcs`"
+    `extract_arcs` needs the satellite elevation (`ele`) that `calculate_ipp` adds, because the levelling weights each sample by sin²(elevation). Called without it, `extract_arcs` stops with a `ValueError`.
+
 ```python
 from pytecgg.tec_calibration import extract_arcs
 
