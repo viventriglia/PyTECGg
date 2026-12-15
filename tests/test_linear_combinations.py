@@ -361,6 +361,7 @@ def test_extract_arcs_accepts_per_satellite_beidou_freq_meta():
             "gflc_phase": [10.0, 10.2, 10.4, 20.0, 20.2, 20.4],
             "gflc_code": [11.0, 11.2, 11.4, 21.0, 21.2, 21.4],
             "mw": [1.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+            "ele": [45.0] * 6,
         }
     )
 
@@ -391,28 +392,28 @@ def _levelling_input():
     return df, ctx
 
 
-def test_extract_arcs_sin2_levelling_downweights_low_elevation():
+def test_extract_arcs_levelling_downweights_low_elevation():
     df, ctx = _levelling_input()
     kw = dict(min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1), threshold_jump=100.0)
 
-    plain = extract_arcs(df, ctx, **kw)
-    sin2 = extract_arcs(df, ctx, level_weighting="sin2", **kw)
+    out = extract_arcs(df, ctx, **kw)
 
-    # plain mean offset = -2; sin² weights (1, 1, 0.25) give offset = -3/2.25 = -4/3
-    assert plain["gflc_levelled"][0] == pytest.approx(12.0)
-    assert sin2["gflc_levelled"][0] == pytest.approx(10.0 + (1 + 1 + 0.25 * 4) / 2.25)
+    # sin² weights (1, 1, 0.25) on phase - code (-1, -1, -4) give offset = -3/2.25 = -4/3
+    assert out["gflc_levelled"][0] == pytest.approx(10.0 + (1 + 1 + 0.25 * 4) / 2.25)
 
 
-def test_extract_arcs_sin2_levelling_requires_ele():
+def test_extract_arcs_requires_ele():
     df, ctx = _levelling_input()
     with pytest.raises(ValueError, match="ele"):
-        extract_arcs(
-            df.drop("ele"),
-            ctx,
-            min_arc_duration=timedelta(0),
-            max_gap=timedelta(minutes=1),
-            level_weighting="sin2",
-        )
+        extract_arcs(df.drop("ele"), ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
+
+
+def test_extract_arcs_level_weighting_is_deprecated_and_ignored():
+    df, ctx = _levelling_input()
+    kw = dict(min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    with pytest.warns(DeprecationWarning, match="level_weighting"):
+        old = extract_arcs(df, ctx, level_weighting="sin2", **kw)
+    assert old["gflc_levelled"].to_list() == extract_arcs(df, ctx, **kw)["gflc_levelled"].to_list()
 
 
 def test_obs_overrides_force_exact_phase_and_code_observables():
@@ -612,6 +613,7 @@ def test_extract_arcs_min_duration_is_independent_of_sampling(step_s):
             "gflc_phase": [10.0] * n,
             "gflc_code": [11.0] * n,
             "mw": [1.0] * n,
+            "ele": [45.0] * n,
         }
     )
     kw = dict(max_gap=timedelta(seconds=2 * step_s), threshold_jump=100.0)
