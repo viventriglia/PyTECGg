@@ -80,3 +80,33 @@ def test_modip_is_radians_and_unrounded():
         coord_type="geo",
     )
     assert rome[1] > rome[0]
+
+
+@pytest.mark.parametrize("exclude, geo_bias", [(True, None), (False, 1.0)])
+def test_calculate_tec_bds_geo_flag(monkeypatch, exclude, geo_bias):
+    """BeiDou GEO arcs stay out of the fit by default and keep null bias."""
+    import datetime
+
+    import polars as pl
+
+    from pytecgg.tec_calibration import calibration
+
+    monkeypatch.setattr(calibration, "_preprocessing", lambda df, **_: df)
+    monkeypatch.setattr(
+        calibration,
+        "_gg_calibration",
+        lambda df, **_: {arc: 1.0 for arc in df["id_arc_valid"].unique()},
+    )
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime.datetime(2024, 5, 1)] * 2,
+            "sv": ["C01", "G05"],
+            "id_arc_valid": ["C01_a", "G05_a"],
+            "gflc_levelled": [20.0, 20.0],
+            "ele": [45.0, 45.0],
+        }
+    )
+    ctx = type("Ctx", (), {"receiver_pos": (0, 0, 0), "h_ipp": 350_000})()
+    out = calibration.calculate_tec(df, ctx, exclude_bds_geo=exclude)
+    assert out.filter(pl.col("sv") == "C01")["bias"][0] == geo_bias
+    assert out.filter(pl.col("sv") == "G05")["bias"][0] == 1.0

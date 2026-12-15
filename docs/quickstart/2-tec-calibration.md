@@ -27,6 +27,7 @@ Calibration Parameters:
 
 - `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 4.
 - `batch_size_epochs`: length of each batch **in minutes** (the name is historical; it does not depend on the sampling rate); smaller batches track bias variations more closely, while larger ones offer more stability; default is 30.
+- `exclude_bds_geo`: leave BeiDou geostationary satellites (C01–C05, C59–C62) out of the fit; default is `True`. Their pierce points barely move, so the fit cannot tell their bias apart from the TEC above them, and including them degrades the biases of every other satellite. Their rows are kept, with null `bias`, `stec` and `vtec`.
 
 ## Vertical Equivalent ↕️
 
