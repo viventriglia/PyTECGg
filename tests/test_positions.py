@@ -200,10 +200,11 @@ def test_glonass_integration_matches_tight_tolerance_solver(glonass_ephem, minut
     theta = state_vector._get_gmst(eph_unix_s) + const.we * (eph_unix_s % 86400)
     r0 = state_vector._rotate_z(pos, theta)
     v0 = state_vector._rotate_z(vel, theta) + const.we * np.array([-r0[1], r0[0], 0 * r0[0]])
+    acc0 = state_vector._rotate_z(acc, theta)
     for i in range(len(records)):
 
         def rhs(_, y):
-            a = _glonass_acceleration(y[:3, None], acc[:, [i]], const.gm, const.c20, const.a)
+            a = _glonass_acceleration(y[:3, None], acc0[:, [i]], const.gm, const.c20, const.a)
             return np.concatenate([y[3:], a[:, 0]])
 
         sol = solve_ivp(
@@ -211,6 +212,23 @@ def test_glonass_integration_matches_tight_tolerance_solver(glonass_ephem, minut
         )
         expected = state_vector._rotate_z(sol.y[:3, -1:], -(theta[[i]] + const.we * delta_s[i]))[:, 0]
         assert np.linalg.norm(got[i] - expected) < 0.05
+
+
+def test_glonass_propagation_meets_next_record(glonass_ephem):
+    """Propagating a record onto the next one, 30 min later, must land within a
+    few metres: adding the lunisolar term without rotating it to the inertial
+    frame triples the typical mismatch."""
+    errors = []
+    for sv, records in glonass_ephem.items():
+        for rec, following in zip(records, records[1:]):
+            if following["datetime"] - rec["datetime"] != datetime.timedelta(minutes=30):
+                continue
+            gpst = following["datetime"] + datetime.timedelta(seconds=following["leap_seconds"])
+            coords = satellite_coordinates(pl.Series([sv]), pl.Series([gpst]), {sv: [rec]})
+            expected = np.array([following[f"satPos{axis}"] for axis in "XYZ"]) * 1000
+            errors.append(np.linalg.norm(coords.select("sat_x", "sat_y", "sat_z").to_numpy()[0] - expected))
+    assert len(errors) > 100
+    assert np.median(errors) < 3.5
 
 
 def test_glonass_invalid_and_missing_records(glonass_ephem):
