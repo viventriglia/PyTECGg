@@ -5,7 +5,7 @@ from typing import Literal, Optional
 import numpy as np
 import polars as pl
 from scipy.interpolate import CubicSpline
-from scipy.linalg import qr, solve
+from scipy.linalg import qr
 from scipy.sparse import csr_matrix
 
 from pytecgg.tec_calibration.calibration_preprocessing import (
@@ -208,26 +208,14 @@ def _gg_calibration(
             [known_terms_full_vec, np.zeros((num_all_arcs, 1))]
         )
 
-    global_system_matrix = np.hstack([full_arcbias_mat, known_terms_full_vec])
-    full_triang_mat = qr(global_system_matrix, mode="r")[0]
-
-    non_zero_rows_global = np.any(np.abs(full_triang_mat) > 1e-12, axis=1)
-    full_triang_mat_cleaned = full_triang_mat[non_zero_rows_global, :]
-
-    last_row = full_triang_mat_cleaned[-1, :]
-
-    if np.all(np.abs(last_row[:-1]) < 1e-12):
-        lin_sys_mat = full_triang_mat_cleaned[:-1, :]
-    else:
-        lin_sys_mat = full_triang_mat_cleaned
-
-    # Extract the coefficient matrix (unknowns) and the known terms vector
-    num_independent_eq = lin_sys_mat.shape[0]
-    unknowns_mat = lin_sys_mat[:, :num_independent_eq]
-    known_term_vec = lin_sys_mat[:, -1]
-
-    # Solve the linear system (upper triangular)
-    arc_biases = solve(unknowns_mat, known_term_vec)
+    arc_biases, _, rank, _ = np.linalg.lstsq(
+        full_arcbias_mat, known_terms_full_vec[:, 0], rcond=None
+    )
+    if rank < full_arcbias_mat.shape[1]:
+        warnings.warn(
+            "Not enough data to determine all the biases, calibrated TEC is unreliable. "
+            "Try a longer time span or more satellites.",
+        )
 
     if bias_model == "satellite":
         sat_bias = dict(zip(list_all_used_arcs, arc_biases))

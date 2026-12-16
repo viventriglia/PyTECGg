@@ -229,6 +229,19 @@ def test_gg_calibration_bias_models():
     assert 0.0 < spread["hybrid"] < spread["arc"]
 
 
+@pytest.mark.parametrize("bias_model", ["arc", "satellite", "hybrid"])
+def test_gg_calibration_warns_when_underdetermined(bias_model):
+    """Two epochs cannot fix the polynomial and the biases: warn, and still
+    return a bias for every arc."""
+    from pytecgg.tec_calibration.calibration import _gg_calibration
+
+    df, _ = _two_arcs_per_satellite()
+    short = df.filter(df["epoch"].is_in(df["epoch"].unique().sort()[:2].implode()))
+    with pytest.warns(UserWarning, match="Not enough data"):
+        bias = _gg_calibration(short, bias_model=bias_model)
+    assert set(bias) == set(short["id_arc_valid"])
+
+
 def test_calculate_tec_rejects_unknown_bias_model():
     import polars as pl
 
