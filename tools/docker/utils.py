@@ -88,7 +88,6 @@ def setup_logging():
         handlers.append(file_handler)
 
     logging.basicConfig(level=log_level, format="%(message)s", handlers=handlers)
-    logging.getLogger("numba").setLevel(logging.WARNING)
     logging.getLogger("matplotlib").setLevel(logging.WARNING)
     logging.getLogger("PIL").setLevel(logging.WARNING)
 

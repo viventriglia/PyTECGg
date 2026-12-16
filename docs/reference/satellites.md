@@ -7,7 +7,7 @@ The `satellites` module provides essential functions for GNSS orbit propagation 
 `PyTECGg` supports different orbital propagation models depending on the GNSS constellation:
 
 1.  **Keplerian** model: used for GPS, Galileo, BeiDou, and QZSS; it computes positions based on orbital elements valid for a few hours.
-2.  **State-Vector** model: used for GLONASS; it performs numerical integration (via a [Numba](https://numba.pydata.org/)-accelerated ODE solver) of instantaneous position, velocity, and acceleration vectors.
+2.  **State-Vector** model: used for GLONASS; it numerically integrates the broadcast position, velocity, and acceleration vectors from the nearest ephemeris epoch to each observation epoch (4th-order Runge-Kutta, all observations at once).
 
 ## Ephemeris Preparation Notes
 
