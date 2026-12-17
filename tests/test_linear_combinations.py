@@ -9,6 +9,7 @@ from pytecgg.linear_combinations.gflc import _calculate_gflc_phase
 from pytecgg.linear_combinations.cs_lol_detection import detect_cs_lol
 from pytecgg.linear_combinations.lc_calculation import calculate_linear_combinations
 from pytecgg.tec_calibration import extract_arcs
+from pytecgg.tec_calibration.arcs import _remove_cs_jumps
 
 
 def test_mw_cycle_slip():
@@ -142,6 +143,34 @@ def test_detect_lol():
     lol_detections = result.filter(pl.col("is_loss_of_lock") == True)
     assert len(lol_detections) == 1
     assert lol_detections["epoch"][0] == datetime(2023, 1, 1, 0, 6, 0)
+
+
+@pytest.mark.parametrize(
+    "slips, gap_after, left",
+    [
+        ([10], None, 0.0),  # clean window: the TEC trend is kept
+        ([2], None, -0.3),  # too close to the arc start: one epoch of trend is lost
+        ([10, 12], None, -0.6),  # two slips in one window: one epoch lost for each
+        ([10], 11, -0.3),  # uneven epochs in the window
+    ],
+)
+def test_slip_repair_keeps_the_tec_trend(slips, gap_after, left):
+    """A 37 TECU slip on a TEC ramp of 0.3 TECU per epoch leaves no step in the arc."""
+    n = 20
+    phase = [0.3 * i + 37.0 * sum(i >= s for s in slips) for i in range(n)]
+    late = [gap_after is not None and i > gap_after for i in range(n)]
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(seconds=30 * (i + l)) for i, l in enumerate(late)],
+            "sv": ["G01"] * n,
+            "id_arc_valid": ["g01_001"] * n,
+            "is_cycle_slip": [i in slips for i in range(n)],
+            "gflc_phase": phase,
+        }
+    )
+    fixed = _remove_cs_jumps(df)["gflc_phase_fix"]
+    assert fixed[-1] - 0.3 * (n - 1) == pytest.approx(left, abs=1e-9)
+    assert fixed[0] == 0.0
 
 
 def test_calculate_lc_with_real_file(parsed_rinex_obs_data, real_context):

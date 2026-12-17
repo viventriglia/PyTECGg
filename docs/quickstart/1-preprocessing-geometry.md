@@ -102,7 +102,8 @@ df_final = extract_arcs(
 
 - `extract_arcs`: outputs a Polars `DataFrame` containing unique arc identifiers (`id_arc_valid`) and arc-levelled GFLC values, essential for accurate bias estimation.
 - `threshold_abs` & `threshold_std`: absolute (metres, default 1) and standard deviation (default 5) thresholds on the Melbourne-Wübbena combination to detect cycle slips. A slip is flagged only when the MW jump exceeds both; 1 m is about one GPS wide-lane cycle, so slips of two or more wide-lane cycles are caught.
-- `threshold_jump`: tolerance for detecting and correcting residual jumps within an arc.
+- Slip repair: a cycle slip does not split the arc. Its size is the step between two straight lines fitted on the 4 epochs before and the 4 after it, so the real TEC change over that epoch is kept; near the arc ends, across uneven epochs or next to another jump, the plain epoch difference is used instead.
+- `threshold_jump`: a change in GFLC between consecutive epochs larger than this (TECu, default 10) is removed as a jump even when the MW combination did not flag a slip.
 - `min_arc_duration`: minimum time span of an arc, as a `timedelta` (default 30 minutes), so the same setting holds at any sampling rate; shorter arcs get no `id_arc_valid`. It replaces `min_arc_length` (a number of epochs), which still works but is deprecated.
 - `max_gap`: can be explicitly set or automatically inferred from the data; if the time gap between consecutive epochs becomes too large, a loss-of-lock is declared.
 - Levelling: each arc's phase is shifted onto its code by the mean of phase − code weighted by sin²(elevation), so noisy low-elevation code counts less. This needs the `ele` column from `calculate_ipp`. The old `level_weighting` argument is deprecated and ignored.

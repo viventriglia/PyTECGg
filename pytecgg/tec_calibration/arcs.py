@@ -7,6 +7,9 @@ import polars as pl
 from pytecgg.linear_combinations import detect_cs_lol
 from pytecgg.context import GNSSContext
 
+# Least-squares line through 4 evenly spaced epochs, read half a step before the first
+_STEP_WEIGHTS = (0.85, 0.45, 0.05, -0.35)
+
 
 def _add_arc_id(
     min_arc_duration: timedelta = timedelta(minutes=30),
@@ -81,7 +84,8 @@ def _remove_cs_jumps(df: pl.DataFrame, threshold_jump: float = 10.0) -> pl.DataF
 
     For each column in `linear_combinations`, the function:
     1. Calculates differences between consecutive observations within valid arcs
-    2. Identifies cycle slip contributions
+    2. Identifies cycle slip contributions, as the step between two lines fitted on
+       the 4 epochs before and after each slip
     3. Computes cumulative sum of cycle slip jumps within each arc
     4. Fixes linear combinations by removing cumulative cycle slip effects
     5. Additional check: detects and corrects jumps above threshold between consecutive epochs
@@ -124,10 +128,31 @@ def _remove_cs_jumps(df: pl.DataFrame, threshold_jump: float = 10.0) -> pl.DataF
             .alias(f"_delta_{lc_}")
         )
 
-        # Identify cycle slip contributions
+        # Cycle slip contributions: the step between two lines fitted on the 4 epochs
+        # before and after the slip. The plain difference also holds the real TEC
+        # change of that epoch, so it is used only where the 8 epochs are not evenly
+        # spaced, not in the same arc, or hold another jump
+        step = pl.sum_horizontal(
+            w * (pl.col(lc_).shift(-k) - pl.col(lc_).shift(k + 1))
+            for k, w in enumerate(_STEP_WEIGHTS)
+        )
+        is_jump = pl.col("is_cycle_slip").fill_null(False) | (
+            pl.col(f"_delta_{lc_}").abs() > threshold_jump
+        ).fill_null(False)
+        clean = (
+            pl.col("epoch").shift(-3) - pl.col("epoch").shift(4)
+            == 7 * (pl.col("epoch") - pl.col("epoch").shift(1))
+        ) & (pl.sum_horizontal(is_jump.shift(k) for k in range(-3, 4)) == 1)
         df_ = df_.with_columns(
             pl.when(pl.col("is_cycle_slip"))
-            .then(pl.col(f"_delta_{lc_}"))
+            .then(
+                pl.when(
+                    pl.col("id_arc_valid").is_not_null()
+                    & clean.over("id_arc_valid").fill_null(False)
+                )
+                .then(step.over("id_arc_valid"))
+                .otherwise(pl.col(f"_delta_{lc_}"))
+            )
             .otherwise(0.0)
             .alias(f"_cs_delta_{lc_}")
         )
