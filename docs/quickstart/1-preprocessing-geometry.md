@@ -95,13 +95,13 @@ df_final = extract_arcs(
     df=df_ipp,
     ctx=ctx,
     threshold_abs=1,
-    threshold_std=10,
-    threshold_jump=5,
+    threshold_std=5,
+    threshold_jump=10,
 )
 ```
 
 - `extract_arcs`: outputs a Polars `DataFrame` containing unique arc identifiers (`id_arc_valid`) and arc-levelled GFLC values, essential for accurate bias estimation.
-- `threshold_abs` & `threshold_std`: absolute (metres, default 1) and standard deviation (default 5) thresholds on the Melbourne-Wübbena combination to detect cycle slips. A slip is flagged only when the MW jump exceeds both; 1 m is about one GPS wide-lane cycle, so slips of two or more wide-lane cycles are caught.
+- `threshold_abs` & `threshold_std`: absolute (metres, default 1) and standard deviation (default 5) thresholds on the Melbourne-Wübbena combination to detect cycle slips. A slip is flagged only when the MW jump exceeds both; 1 m is about one GPS wide-lane cycle, so slips of two or more wide-lane cycles are caught. The mean and standard deviation of the MW combination run along the arc: after a slip the standard deviation carries over rather than starting again from half a wide-lane wavelength, so a second slip a few epochs later is not hidden, and isolated outliers are left out of both so they do not widen the band.
 - Slip repair: a cycle slip does not split the arc. Its size is the step between two straight lines fitted on the 4 epochs before and the 4 after it, so the real TEC change over that epoch is kept; near the arc ends, across uneven epochs or next to another jump, the plain epoch difference is used instead.
 - `threshold_jump`: a change in GFLC between consecutive epochs larger than this (TECu, default 10) is removed as a jump even when the MW combination did not flag a slip.
 - `min_arc_duration`: minimum time span of an arc, as a `timedelta` (default 30 minutes), so the same setting holds at any sampling rate; shorter arcs get no `id_arc_valid`. It replaces `min_arc_length` (a number of epochs), which still works but is deprecated.

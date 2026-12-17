@@ -124,6 +124,31 @@ def test_detect_cs_default_floor_catches_two_wide_lane_cycles():
     assert cs["epoch"].to_list() == [epochs[5]]
 
 
+def _mw_series(mw):
+    epochs = [datetime(2023, 1, 1) + timedelta(seconds=30 * i) for i in range(len(mw))]
+    return epochs, pl.DataFrame({"epoch": epochs, "sv": ["G01"] * len(mw), "mw": mw})
+
+
+def test_detect_cs_second_slip_soon_after_the_first():
+    """Sigma carries over a slip: a 1.5 m slip three epochs after a 2 m one is still caught
+    (with sigma reset to half a wide-lane wavelength the band would be about 2.1 m)."""
+    noise = [0.0, 0.04, -0.03, 0.02, -0.04, 0.03, -0.02, 0.04, -0.01, 0.0]
+    mw = [10 + e for e in noise] + [12.0, 12.03, 11.98] + [13.5 + e for e in noise]
+    epochs, df = _mw_series(mw)
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[10], epochs[13]]
+
+
+def test_detect_cs_level_change_below_the_floor_is_not_a_slip():
+    """A 0.8 m level change (below the 1 m floor) is not flagged and, left out of sigma,
+    does not hide a 1.2 m slip after it (with the level inside sigma, it would)."""
+    noise = [0.0, 0.03, -0.02, 0.01, -0.03, 0.02, -0.01, 0.03, -0.02, 0.0]
+    mw = [10 + e for e in noise * 3] + [10.8 + e for e in noise * 2] + [12.0 + e for e in noise]
+    epochs, df = _mw_series(mw)
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[50]]
+
+
 def test_detect_lol():
     """Test loss-of-lock detection"""
     df = pl.DataFrame(
@@ -143,6 +168,23 @@ def test_detect_lol():
     lol_detections = result.filter(pl.col("is_loss_of_lock") == True)
     assert len(lol_detections) == 1
     assert lol_detections["epoch"][0] == datetime(2023, 1, 1, 0, 6, 0)
+
+
+def test_detect_lol_and_slip_restart_after_missing_mw():
+    """A null MW and a gap are losses of lock, and detection restarts after both."""
+    minutes = [0, 1, 2, 3, 4, 5, 20, 21, 22]
+    mw = [10.0, 10.1, None, 50.0, 50.1, 60.0, 5.0, 5.1, 5.0]
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(minutes=m) for m in minutes],
+            "sv": ["G01"] * len(mw),
+            "mw": mw,
+        }
+    )
+    out = detect_cs_lol(df, "G", max_gap=timedelta(minutes=2)).sort("epoch")
+    assert [minutes[i] for i, lol in enumerate(out["is_loss_of_lock"]) if lol] == [2, 20]
+    assert [minutes[i] for i, cs in enumerate(out["is_cycle_slip"]) if cs] == [5]
+    assert out["is_cycle_slip"].null_count() == 2
 
 
 @pytest.mark.parametrize(

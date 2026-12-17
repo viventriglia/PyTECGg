@@ -1,8 +1,8 @@
+import math
 from typing import Literal, Optional
 from datetime import timedelta
 
 import polars as pl
-import numpy as np
 
 from .constants import FREQ_BANDS, C, PHASE_FREQ_PRIORITY
 
@@ -22,6 +22,8 @@ def detect_cs_lol(
     satellite_freq: Optional[dict[str, tuple[float, float]]] = None,
     f1: Optional[float] = None,
     f2: Optional[float] = None,
+    threshold_out: float = 4.0,
+    guard: int = 3,
 ) -> pl.DataFrame:
     """
     Detect cycle slip (CS) and loss-of-lock (LoL) in GNSS observations using
@@ -40,6 +42,11 @@ def detect_cs_lol(
             frequency mapping for non-GLONASS systems, in Hz
         f1 (float or pl.Series, optional): Frequency of the first band (Hz)
         f2 (float or pl.Series, optional): Frequency of the second band (Hz)
+        threshold_out (float): Values further than this many standard deviations from the
+            running mean, and not flagged as a slip, are left out of the mean and sigma
+            (default: 4.0)
+        guard (int): After this many consecutive left-out values, the next one restarts the
+            mean (a level change, not flagged) (default: 3)
 
     Returns:
         pl.DataFrame: DataFrame with CS and LoL detections, containing:
@@ -52,150 +59,102 @@ def detect_cs_lol(
         This function implements a CS detection algorithm based on the Melbourne-Wübbena
         combination, following the methodology described in:
         ESA Navipedia (https://gssc.esa.int/navipedia/index.php?title=Detector_based_in_code_and_carrier_phase_data:_The_Melbourne-W%C3%BCbbena_combination)
+
+        Two changes keep closely spaced slips from hiding each other: after a slip the
+        running sigma carries over (it is not reset to half a wide-lane wavelength), and
+        outliers are left out of the running mean and sigma.
     """
-    if system == "R":
-        if glonass_freq is None:
-            raise ValueError("glonass_freq is required for GLONASS processing")
-        valid_svs = [
-            sv
-            for sv in df.get_column("sv").unique()
-            if glonass_freq.get(sv) is not None
-        ]
-        if not valid_svs:
-            return pl.DataFrame()
-    elif satellite_freq is not None:
-        valid_svs = [
-            sv for sv in df.get_column("sv").unique() if satellite_freq.get(sv) is not None
-        ]
-        if not valid_svs:
-            return pl.DataFrame()
-    else:
-        valid_svs = df.get_column("sv").unique()
+    if system == "R" and glonass_freq is None:
+        raise ValueError("glonass_freq is required for GLONASS processing")
+
+    if system != "R" and satellite_freq is None and (f1 is None or f2 is None):
+        # Fallback to defaults from constants if frequencies are not provided
+        band2, band1 = PHASE_FREQ_PRIORITY[system][0]
+        f1 = FREQ_BANDS[system][band1]
+        f2 = FREQ_BANDS[system][band2]
 
     if max_gap is None:
         max_gap = _infer_temporal_resolution(df)
+    max_gap_us = max_gap // timedelta(microseconds=1)
 
     result = []
 
-    result_schema = {
-        "epoch": df.schema["epoch"],
-        "sv": df.schema["sv"],
-        "is_loss_of_lock": pl.Boolean,
-        "is_cycle_slip": pl.Boolean,
-    }
-
-    if system in ["G", "E", "C", "J"] and satellite_freq is None:
-        if f1 is None or f2 is None:
-            # Fallback to defaults from constants if frequencies are not provided
-            band2, band1 = PHASE_FREQ_PRIORITY[system][0]
-            f1 = FREQ_BANDS[system][band1]
-            f2 = FREQ_BANDS[system][band2]
-        lambda_w_const = C / (f1 - f2)
-        sigma_0_const = lambda_w_const / 2
-
-    for sv in valid_svs:
-        df_sv = df.filter(pl.col("sv") == sv).sort("epoch")
-
+    for df_sv in df.select("epoch", "sv", "mw").sort("sv", "epoch").partition_by("sv"):
+        sv = df_sv["sv"][0]
         if system == "R":
-            if sv not in glonass_freq:
-                raise ValueError(f"Missing GLONASS frequency number for {sv}")
-            n = glonass_freq[sv]
-            f1 = FREQ_BANDS["R"]["L1"](n)
-            f2 = FREQ_BANDS["R"]["L2"](n)
-            lambda_w = C / (f1 - f2)
-            sigma_0 = lambda_w / 2
+            n = glonass_freq.get(sv)
+            freqs = None if n is None else (FREQ_BANDS["R"]["L1"](n), FREQ_BANDS["R"]["L2"](n))
         elif satellite_freq is not None:
-            if sv not in satellite_freq:
-                continue
-            f1_sv, f2_sv = satellite_freq[sv]
-            lambda_w = C / (f1_sv - f2_sv)
-            sigma_0 = lambda_w / 2
+            freqs = satellite_freq.get(sv)
         else:
-            sigma_0 = sigma_0_const
+            freqs = (f1, f2)
+        if freqs is None:
+            continue
+        # Initial sigma: half a wide-lane wavelength
+        sigma2_0 = (C / (freqs[0] - freqs[1]) / 2) ** 2
 
-        k = 0
-        m_mw = None
-        sigma2_mw = None
+        is_loss_of_lock, is_cycle_slip = [], []
+        k = 0  # epochs in the running mean; 0 = restart from the next valid one
+        n_out = 0  # consecutive outliers kept out of the running mean
+        mean = sigma2 = mw_prev = 0.0
+        sigma2_kept = None  # sigma before the last slip, reused after it
         last_valid_epoch = None
-        m_prev = None
 
-        for row in df_sv.iter_rows(named=True):
-            epoch = row["epoch"]
-            mw = row["mw"]
-
-            # Melbourne-Wübbena value missing: loss of lock
-            if mw is None:
-                result.append(
-                    {
-                        "epoch": epoch,
-                        "sv": sv,
-                        "is_loss_of_lock": True,
-                        "is_cycle_slip": None,
-                    }
-                )
-                k = 0
-                m_mw = None
-                sigma2_mw = None
-                m_prev = None
-                continue
-
-            # Gap in the current epoch: loss of lock/satellite setting
-            is_loss_of_lock = False
-            if last_valid_epoch is not None:
-                gap = epoch - last_valid_epoch
-                if gap > max_gap:
-                    is_loss_of_lock = True
-                    result.append(
-                        {
-                            "epoch": epoch,
-                            "sv": sv,
-                            "is_loss_of_lock": True,
-                            "is_cycle_slip": None,
-                        }
-                    )
-                    k = 0
-                    m_mw = None
-                    sigma2_mw = None
-                    m_prev = None
-
-            if is_loss_of_lock:
+        # Plain Python numbers: much faster than rows or numpy scalars in this loop
+        for epoch, mw in zip(df_sv["epoch"].dt.epoch("us").to_list(), df_sv["mw"].to_list()):
+            # Loss of lock: Melbourne-Wübbena value missing, or gap / satellite setting
+            gap = last_valid_epoch is not None and epoch - last_valid_epoch > max_gap_us
+            if mw is not None:
                 last_valid_epoch = epoch
+            if mw is None or gap:
+                is_loss_of_lock.append(True)
+                is_cycle_slip.append(None)
+                k = 0
+                sigma2_kept = None
                 continue
 
-            # First valid point after a gap or NaN
-            if k == 0 or m_mw is None or sigma2_mw is None or m_prev is None:
-                m_mw = mw
-                sigma2_mw = sigma_0**2
-                is_cycle_slip = False
+            slip = False
+            if k == 0:
+                mean, k, n_out = mw, 1, 0
+                sigma2 = sigma2_0 if sigma2_kept is None else sigma2_kept
+            elif (
+                abs(mw - mean) > threshold_std * math.sqrt(sigma2)
+                and abs(mw - mw_prev) > threshold_abs
+            ):
+                slip = True
+                k = 0
+                # Keep sigma: resetting it to sigma2_0 widens the band and hides a slip that follows
+                sigma2_kept = sigma2
+            elif abs(mw - mean) > threshold_out * math.sqrt(sigma2):
+                # Outlier: kept out of mean and sigma; after `guard` of them, a level change
+                n_out += 1
+                if n_out > guard:
+                    mean, k, n_out = mw, 1, 0
             else:
-                sigma = np.sqrt(sigma2_mw)
-                deviation = np.abs(mw - m_mw)
-                delta = np.abs(mw - m_prev)
-
-                if (deviation > threshold_std * sigma) and (delta > threshold_abs):
-                    is_cycle_slip = True
-                    k = 0
-                    m_mw = None
-                    sigma2_mw = None
-                    m_prev = None
-                else:
-                    is_cycle_slip = False
-                    m_prev = m_mw
-                    m_mw = (k * m_mw + mw) / (k + 1)
-                    sigma2_mw = (k * sigma2_mw + (mw - m_prev) ** 2) / (k + 1)
-
-            result.append(
-                {
-                    "epoch": epoch,
-                    "sv": sv,
-                    "is_loss_of_lock": is_loss_of_lock,
-                    "is_cycle_slip": is_cycle_slip if not is_loss_of_lock else None,
-                }
-            )
-
-            last_valid_epoch = epoch
-            if not is_cycle_slip and not is_loss_of_lock:
+                n_out = 0
+                sigma2 = (k * sigma2 + (mw - mean) ** 2) / (k + 1)
+                mean = (k * mean + mw) / (k + 1)
                 k += 1
-                m_prev = mw
+            mw_prev = mw
+            is_loss_of_lock.append(False)
+            is_cycle_slip.append(slip)
 
-    return pl.DataFrame(result, schema=result_schema)
+        result.append(
+            df_sv.select(
+                "epoch",
+                "sv",
+                pl.Series("is_loss_of_lock", is_loss_of_lock, dtype=pl.Boolean),
+                pl.Series("is_cycle_slip", is_cycle_slip, dtype=pl.Boolean),
+            )
+        )
+
+    if not result:
+        return pl.DataFrame(
+            schema={
+                "epoch": df.schema["epoch"],
+                "sv": df.schema["sv"],
+                "is_loss_of_lock": pl.Boolean,
+                "is_cycle_slip": pl.Boolean,
+            }
+        )
+    return pl.concat(result)
