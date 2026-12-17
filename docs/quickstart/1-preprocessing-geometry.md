@@ -62,7 +62,7 @@ df_coords = satellite_coordinates(
 df_geom = df_lc.join(df_coords, on=["sv", "epoch"], how="left")
 ```
 
-`satellite_coordinates` provides the `X`, `Y`, `Z` positions of each satellite for every observed epoch.
+`satellite_coordinates` provides the ECEF positions (`sat_x`, `sat_y`, `sat_z`, in metres) of each satellite for every observed epoch.
 
 ## Ionospheric Pierce Point (IPP) 📌
 
@@ -74,7 +74,7 @@ from pytecgg.satellites import calculate_ipp
 df_ipp = calculate_ipp(df_geom, ctx=ctx, min_elevation=20)
 ```
 
-This function appends geographic coordinates (`lat_ipp`, `lon_ipp`) and the mapping function values to the Polars `DataFrame`. The `min_elevation` argument sets a cut-off angle (in degrees) to filter satellite elevation.
+This function appends the geographic IPP coordinates (`lat_ipp`, `lon_ipp`) and the satellite azimuth and elevation seen from the receiver (`azi`, `ele`, in degrees) to the Polars `DataFrame`. The `min_elevation` argument sets a cut-off angle (in degrees) to filter satellite elevation.
 
 !!! info "Elevation Masking"
     Filtering out elevations below 20° is highly recommended to feed cleaner data to the calibration model, as low-elevation signals are more susceptible to multipath and noise.

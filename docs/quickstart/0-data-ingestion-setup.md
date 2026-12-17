@@ -66,7 +66,7 @@ Once data is loaded, you can use `summarise_rinex_data` to verify signal availab
     ```python
     from pytecgg.utils import summarise_rinex_data
 
-    summarise_rinex_data(obs_data, nav_dict)
+    summarise_rinex_data(df_obs, nav_dict)
     ```
 === "Example Output"
     ```text
