@@ -176,7 +176,7 @@ def _state_vector_coordinates(df_joined: pl.DataFrame) -> pl.DataFrame:
     xyz = np.full((df.height, 3), np.nan)
     xyz[has_eph] = _state_vector_satellite_coordinates(
         # Only the lunisolar acceleration may be missing
-        pos, vel, np.nan_to_num(acc), eph_unix_s, delta_s
+        pos, vel, np.nan_to_num(acc), delta_s
     )
 
     sv_arr = df["sv"].to_numpy()

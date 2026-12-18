@@ -192,25 +192,21 @@ def test_glonass_integration_matches_tight_tolerance_solver(glonass_ephem, minut
         np.array([[r[f"{name}{axis}"] for r in records] for axis in "XYZ"]) * 1000
         for name in ("satPos", "vel", "accel")
     )
-    eph_unix_s = np.array([r["datetime"].timestamp() for r in records])
     delta_s = np.full(len(records), minutes * 60.0)
 
-    got = state_vector._state_vector_satellite_coordinates(pos, vel, acc, eph_unix_s, delta_s)
+    got = state_vector._state_vector_satellite_coordinates(pos, vel, acc, delta_s)
 
-    theta = state_vector._get_gmst(eph_unix_s) + const.we * (eph_unix_s % 86400)
-    r0 = state_vector._rotate_z(pos, theta)
-    v0 = state_vector._rotate_z(vel, theta) + const.we * np.array([-r0[1], r0[0], 0 * r0[0]])
-    acc0 = state_vector._rotate_z(acc, theta)
+    v0 = vel + const.we * np.array([-pos[1], pos[0], 0 * pos[0]])
     for i in range(len(records)):
 
         def rhs(_, y):
-            a = _glonass_acceleration(y[:3, None], acc0[:, [i]], const.gm, const.c20, const.a)
+            a = _glonass_acceleration(y[:3, None], acc[:, [i]], const.gm, const.c20, const.a)
             return np.concatenate([y[3:], a[:, 0]])
 
         sol = solve_ivp(
-            rhs, (0, delta_s[i]), np.concatenate([r0[:, i], v0[:, i]]), method="DOP853", rtol=1e-12, atol=1e-6
+            rhs, (0, delta_s[i]), np.concatenate([pos[:, i], v0[:, i]]), method="DOP853", rtol=1e-12, atol=1e-6
         )
-        expected = state_vector._rotate_z(sol.y[:3, -1:], -(theta[[i]] + const.we * delta_s[i]))[:, 0]
+        expected = state_vector._rotate_z(sol.y[:3, -1:], -const.we * delta_s[[i]])[:, 0]
         assert np.linalg.norm(got[i] - expected) < 0.05
 
 

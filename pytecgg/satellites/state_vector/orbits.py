@@ -13,17 +13,3 @@ def _glonass_acceleration(
     zonal_factors = np.stack([1 - 5 * z_r2, 1 - 5 * z_r2, 3 - 5 * z_r2])
 
     return -gm * r / r_norm**3 + zonal_term * r * zonal_factors + ae
-
-
-def _get_gmst(unix_s: np.ndarray) -> np.ndarray:
-    """Greenwich Mean Sidereal Time [rad] at 0h UT of the day of each UNIX time
-    (simplified version)"""
-    jd = unix_s // 86400 + 2440587.5  # Convert to Julian Date
-    t = (jd - 2451545.0) / 36525.0
-    gmst = (
-        280.46061837
-        + 360.98564736629 * (jd - 2451545.0)
-        + 0.000387933 * t**2
-        - t**3 / 38710000
-    )
-    return np.radians(gmst % 360)

@@ -1,7 +1,7 @@
 import numpy as np
 
 from ..constants import GNSS_CONSTANTS
-from .orbits import _get_gmst, _glonass_acceleration
+from .orbits import _glonass_acceleration
 
 # Over the longest propagation allowed (45 min), 20 steps stay within 2 cm of a
 # 400-step solution; the GLONASS broadcast orbit itself is only good to metres
@@ -18,7 +18,6 @@ def _state_vector_satellite_coordinates(
     pos: np.ndarray,
     vel: np.ndarray,
     acc: np.ndarray,
-    eph_unix_s: np.ndarray,
     delta_s: np.ndarray,
 ) -> np.ndarray:
     """
@@ -31,8 +30,6 @@ def _state_vector_satellite_coordinates(
     pos, vel, acc : np.ndarray
         Broadcast ECEF position [m], velocity [m/s] and lunisolar acceleration
         [m/s²], each of shape (3, n)
-    eph_unix_s : np.ndarray
-        Ephemeris epochs (UTC) as UNIX times [s]
     delta_s : np.ndarray
         Time from the ephemeris epoch to the observation [s], of either sign
 
@@ -43,15 +40,14 @@ def _state_vector_satellite_coordinates(
     """
     const = GNSS_CONSTANTS["GLONASS"]
 
-    # Inertial coordinates at ephemeris time
-    theta = _get_gmst(eph_unix_s) + const.we * (eph_unix_s % 86400)
-    r = _rotate_z(pos, theta)
-    v = _rotate_z(vel, theta) + const.we * np.stack([-r[1], r[0], np.zeros_like(r[0])])
-    # The lunisolar term is broadcast in ECEF too (GLONASS ICD 5.1, A.3.1.1)
-    acc_inertial = _rotate_z(acc, theta)
+    # Inertial frame coinciding with ECEF at ephemeris time: the forces are symmetric
+    # about Z, so no sidereal time is needed. The lunisolar term is broadcast in ECEF
+    # too (GLONASS ICD 5.1, A.3.1.1) and stays constant in this frame.
+    r = pos
+    v = vel + const.we * np.stack([-pos[1], pos[0], np.zeros_like(pos[0])])
 
     def accel(r: np.ndarray) -> np.ndarray:
-        return _glonass_acceleration(r, acc_inertial, const.gm, const.c20, const.a)
+        return _glonass_acceleration(r, acc, const.gm, const.c20, const.a)
 
     h = delta_s / N_STEPS
     # Invalid records give non-finite positions, which the caller reports
@@ -68,4 +64,4 @@ def _state_vector_satellite_coordinates(
             v = v + h / 6 * (a1 + 2 * a2 + 2 * a3 + a4)
 
     # Rotate back to ECEF after delta_s
-    return _rotate_z(r, -(theta + const.we * delta_s)).T
+    return _rotate_z(r, -const.we * delta_s).T
