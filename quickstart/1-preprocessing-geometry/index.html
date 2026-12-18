@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1056,7 +1056,7 @@
 <p>Starting from the basic observables and given a <code>GNSSContext</code>, <code>PyTECGg</code> can compute the following <a href="https://gssc.esa.int/navipedia/index.php/Combination_of_GNSS_Measurements">linear combinations</a>, useful for removing biases or isolating physical effects:</p>
 <ul>
 <li><a href="https://gssc.esa.int/navipedia/index.php/Detector_based_in_carrier_phase_data:_The_geometry-free_combination">Geometry-Free</a> Linear Combination (<abbr title="Geometry-Free Linear Combination: a signal combination that cancels frequency-independent effects like geometry.">GFLC</abbr>), sensitive to ionospheric effects.</li>
-<li><a href="https://gssc.esa.int/navipedia/index.php/Ionosphere-free_Combination_for_Dual_Frequency_Receivers">Ionosphere-Free</a> Linear Combination (IFLC), used to eliminate the ionospheric delay.</li>
+<li><a href="https://gssc.esa.int/navipedia/index.php/Ionosphere-free_Combination_for_Dual_Frequency_Receivers">Ionosphere-Free</a> Linear Combination (IFLC), used to eliminate the ionospheric delay; both <code>iflc_phase</code> and <code>iflc_code</code> are in metres. <code>extract_arcs</code> leaves <code>iflc_phase</code> as it is (no slip repair).</li>
 <li><a href="https://gssc.esa.int/navipedia/index.php/Detector_based_in_code_and_carrier_phase_data:_The_Melbourne-W%C3%BCbbena_combination">Melbourne-Wübbena</a> (MW) combination, useful for cycle-slip detection and ambiguity resolution.</li>
 </ul>
 <div class="admonition info">
@@ -1095,20 +1095,24 @@
 <span class="c1"># Join coordinates with the observation data</span>
 <span class="n">df_geom</span> <span class="o">=</span> <span class="n">df_lc</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">df_coords</span><span class="p">,</span> <span class="n">on</span><span class="o">=</span><span class="p">[</span><span class="s2">"sv"</span><span class="p">,</span> <span class="s2">"epoch"</span><span class="p">],</span> <span class="n">how</span><span class="o">=</span><span class="s2">"left"</span><span class="p">)</span>
 </code></pre></div>
-<p><code>satellite_coordinates</code> provides the <code>X</code>, <code>Y</code>, <code>Z</code> positions of each satellite for every observed epoch.</p>
+<p><code>satellite_coordinates</code> provides the <abbr title="Earth-Centered, Earth-Fixed: a Cartesian coordinate system where the origin is at the Earth's center of mass.">ECEF</abbr> positions (<code>sat_x</code>, <code>sat_y</code>, <code>sat_z</code>, in metres) of each satellite for every observed epoch.</p>
 <h2 id="ionospheric-pierce-point-ipp">Ionospheric Pierce Point (<abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr>) 📌<a class="headerlink" href="#ionospheric-pierce-point-ipp" title="Permanent link">&para;</a></h2>
-<p>The <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr> is the theoretical intersection between the satellite–receiver line of sight and a thin-shell ionospheric model at the altitude defined in the <code>GNSSContext</code> (default: 350 km).</p>
+<p>The <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr> is the theoretical intersection between the satellite–receiver line of sight and a thin-shell ionospheric model at the altitude defined in the <code>GNSSContext</code> (default: 450 km).</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.satellites</span><span class="w"> </span><span class="kn">import</span> <span class="n">calculate_ipp</span>
 
 <span class="n">df_ipp</span> <span class="o">=</span> <span class="n">calculate_ipp</span><span class="p">(</span><span class="n">df_geom</span><span class="p">,</span> <span class="n">ctx</span><span class="o">=</span><span class="n">ctx</span><span class="p">,</span> <span class="n">min_elevation</span><span class="o">=</span><span class="mi">20</span><span class="p">)</span>
 </code></pre></div>
-<p>This function appends geographic coordinates (<code>lat_ipp</code>, <code>lon_ipp</code>) and the mapping function values to the Polars <code>DataFrame</code>. The <code>min_elevation</code> argument sets a cut-off angle (in degrees) to filter satellite elevation.</p>
+<p>This function appends the geographic <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr> coordinates (<code>lat_ipp</code>, <code>lon_ipp</code>) and the satellite azimuth and elevation seen from the receiver (<code>azi</code>, <code>ele</code>, in degrees) to the Polars <code>DataFrame</code>. The <code>min_elevation</code> argument sets a cut-off angle (in degrees) to filter satellite elevation.</p>
 <div class="admonition info">
 <p class="admonition-title">Elevation Masking</p>
 <p>Filtering out elevations below 20° is highly recommended to feed cleaner data to the calibration model, as low-elevation signals are more susceptible to multipath and noise.</p>
 </div>
 <h2 id="arc-extraction-levelling">Arc Extraction &amp; Levelling ✂️<a class="headerlink" href="#arc-extraction-levelling" title="Permanent link">&para;</a></h2>
 <p>Arcs are extracted after the elevation cut, so that arc lengths and the phase-to-code levelling offset only use samples above <code>min_elevation</code>.</p>
+<div class="admonition note">
+<p class="admonition-title">Run <code>calculate_ipp</code> before <code>extract_arcs</code></p>
+<p><code>extract_arcs</code> needs the satellite elevation (<code>ele</code>) that <code>calculate_ipp</code> adds, because the levelling weights each sample by sin²(elevation). Called without it, <code>extract_arcs</code> stops with a <code>ValueError</code>.</p>
+</div>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.tec_calibration</span><span class="w"> </span><span class="kn">import</span> <span class="n">extract_arcs</span>
 
 <span class="c1"># Identify continuous arcs, detect cycle slips</span>
@@ -1116,18 +1120,19 @@
 <span class="n">df_final</span> <span class="o">=</span> <span class="n">extract_arcs</span><span class="p">(</span>
     <span class="n">df</span><span class="o">=</span><span class="n">df_ipp</span><span class="p">,</span>
     <span class="n">ctx</span><span class="o">=</span><span class="n">ctx</span><span class="p">,</span>
-    <span class="n">threshold_abs</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
-    <span class="n">threshold_std</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
-    <span class="n">threshold_jump</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span>
-    <span class="n">level_weighting</span><span class="o">=</span><span class="s2">"sin2"</span><span class="p">,</span>
+    <span class="n">threshold_abs</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+    <span class="n">threshold_std</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span>
+    <span class="n">threshold_jump</span><span class="o">=</span><span class="mi">10</span><span class="p">,</span>
 <span class="p">)</span>
 </code></pre></div>
 <ul>
 <li><code>extract_arcs</code>: outputs a Polars <code>DataFrame</code> containing unique arc identifiers (<code>id_arc_valid</code>) and arc-levelled <abbr title="Geometry-Free Linear Combination: a signal combination that cancels frequency-independent effects like geometry.">GFLC</abbr> values, essential for accurate bias estimation.</li>
-<li><code>threshold_abs</code> &amp; <code>threshold_std</code>: absolute and standard deviation thresholds used on the MW combination to detect cycle slips.</li>
-<li><code>threshold_jump</code>: tolerance for detecting and correcting residual jumps within an arc.</li>
+<li><code>threshold_abs</code> &amp; <code>threshold_std</code>: absolute (metres, default 1) and standard deviation (default 5) thresholds on the Melbourne-Wübbena combination to detect cycle slips. A slip is flagged only when the MW jump exceeds both; 1 m is about one GPS wide-lane cycle, so slips of two or more wide-lane cycles are caught. The mean and standard deviation of the MW combination run along the arc: after a slip the standard deviation carries over rather than starting again from half a wide-lane wavelength, so a second slip a few epochs later is not hidden, and isolated outliers are left out of both so they do not widen the band.</li>
+<li>Slip repair: a cycle slip does not split the arc. Its size is the step between two straight lines fitted on the 4 epochs before and the 4 after it, so the real TEC change over that epoch is kept; near the arc ends, across uneven epochs or next to another jump, the plain epoch difference is used instead.</li>
+<li><code>threshold_jump</code>: a change in <abbr title="Geometry-Free Linear Combination: a signal combination that cancels frequency-independent effects like geometry.">GFLC</abbr> between consecutive epochs larger than this (TECu, default 10) is removed as a jump even when the MW combination did not flag a slip.</li>
+<li><code>min_arc_duration</code>: minimum time span of an arc, as a <code>timedelta</code> (default 30 minutes), so the same setting holds at any sampling rate; shorter arcs get no <code>id_arc_valid</code>. It replaces <code>min_arc_length</code> (a number of epochs), which still works but is deprecated.</li>
 <li><code>max_gap</code>: can be explicitly set or automatically inferred from the data; if the time gap between consecutive epochs becomes too large, a loss-of-lock is declared.</li>
-<li><code>level_weighting</code>: <code>None</code> (default) levels each arc with the plain mean of phase − code; <code>"sin2"</code> weights each sample by sin²(elevation), down-weighting noisy low-elevation code. Requires the <code>ele</code> column from <code>calculate_ipp</code>.</li>
+<li>Levelling: each arc's phase is shifted onto its code by the mean of phase − code weighted by sin²(elevation), so noisy low-elevation code counts less. This needs the <code>ele</code> column from <code>calculate_ipp</code>. The old <code>level_weighting</code> argument is deprecated and ignored.</li>
 </ul>
 <h2 id="wrapping-up">Wrapping up 🏁<a class="headerlink" href="#wrapping-up" title="Permanent link">&para;</a></h2>
 <p>After completing all the preprocessing steps, your <code>DataFrame</code> is ready for the calibration engine: it now contains a rich set of features, that you can inspect using Polars selection methods.</p>

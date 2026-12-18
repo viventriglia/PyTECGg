@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1106,7 +1106,7 @@
 <p><code>PyTECGg</code> supports different orbital propagation models depending on the GNSS constellation:</p>
 <ol>
 <li><strong>Keplerian</strong> model: used for GPS, Galileo, BeiDou, and QZSS; it computes positions based on orbital elements valid for a few hours.</li>
-<li><strong>State-Vector</strong> model: used for GLONASS; it performs numerical integration (via a <a href="https://numba.pydata.org/">Numba</a>-accelerated ODE solver) of instantaneous position, velocity, and acceleration vectors.</li>
+<li><strong>State-Vector</strong> model: used for GLONASS; it numerically integrates the broadcast position, velocity, and acceleration vectors from the nearest ephemeris epoch to each observation epoch (4th-order Runge-Kutta, all observations at once), in an inertial frame that coincides with ECEF at the ephemeris epoch.</li>
 </ol>
 <h2 id="ephemeris-preparation-notes">Ephemeris Preparation Notes<a class="headerlink" href="#ephemeris-preparation-notes" title="Permanent link">&para;</a></h2>
 <p><code>prepare_ephemeris</code> now validates navigation records according to the orbit model actually used downstream:</p>
@@ -1281,7 +1281,7 @@ list of broadcast records (one dict per valid message).</p>
 
 
 <h2 id="pytecgg.satellites.satellite_coordinates" class="doc doc-heading">
-            <code class=" language-python"><span class="n">satellite_coordinates</span><span class="p">(</span><span class="n">sv_ids</span><span class="p">,</span> <span class="n">epochs</span><span class="p">,</span> <span class="n">ephem_dict</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span></code>
+            <code class=" language-python"><span class="n">satellite_coordinates</span><span class="p">(</span><span class="n">sv_ids</span><span class="p">,</span> <span class="n">epochs</span><span class="p">,</span> <span class="n">ephem_dict</span><span class="p">,</span> <span class="n">t_res</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">error_estimate</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
 
 <a href="#pytecgg.satellites.satellite_coordinates" class="headerlink" title="Permanent link">&para;</a></h2>
 
@@ -1355,28 +1355,35 @@ For Keplerian systems a single dict per satellite is also accepted.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>**kwargs</code>
+                <code>t_res</code>
             </td>
             <td>
-                  <code><span title="typing.Any">Any</span></code>
+                  <code><span title="float">float</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Additional parameters for GLONASS state-vector propagation:
-- t_res : float or None, optional
-    Time resolution (in seconds) for sampling the ODE solver solution
-    - if float: the trajectory is sampled at fixed intervals
-    - if None (default): the solver selects internal time steps automatically.
-- error_estimate : Literal["coarse", "normal", "fine"], optional
-    Error tolerance level:
-    - "coarse": ~2000 meters precision, faster
-    - "normal": ~200 meters precision, balanced (default)
-    - "fine": ~20 meters precision, slower</p>
-<p>These additional parameters are ignored for non-GLONASS systems</p>
+                <p>Deprecated and ignored: it never changed the returned positions.</p>
               </div>
             </td>
             <td>
-                  <code>{}</code>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>error_estimate</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Deprecated and ignored: GLONASS orbits are now always integrated with a
+numerical error of a few centimetres at most.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
             </td>
           </tr>
       </tbody>

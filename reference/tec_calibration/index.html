@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1026,8 +1026,8 @@
 <p>The <code>tec_calibration</code> module implements the core scientific logic for estimating and removing instrumental biases from GNSS observations. The calibration process is based on the algorithm described by <a href="https://link.springer.com/article/10.1007/s00190-006-0093-1"><strong>Ciraolo et al. (2007)</strong></a>. To account for the magnetic control of the ionosphere, the module takes into account Modified Dip latitude (MoDip), which provides a more physically accurate representation of ionospheric structures than standard geographic latitude.</p>
 <h2 id="key-stages">Key Stages<a class="headerlink" href="#key-stages" title="Permanent link">&para;</a></h2>
 <ol>
-<li><strong>Arc identification &amp; levelling</strong>: cycle slips and loss-of-lock events are detected to extract continuous observation "arcs"; phase measurements are then levelled to the (unambiguous) code measurements to reduce noise while maintaining continuity.</li>
-<li><strong>Bias estimation</strong>: a polynomial expansion in a MoDip/Longitude frame is evaluated and the resulting system is solved using via <a href="https://en.wikipedia.org/wiki/QR_decomposition">QR decomposition</a> to separate the ionospheric signal from the combined satellite-receiver biases.</li>
+<li><strong>Arc identification &amp; levelling</strong>: loss-of-lock events split the observations into continuous "arcs", and cycle slips found with the Melbourne-Wübbena combination are repaired within them; phase measurements are then levelled to the (unambiguous) code measurements to reduce noise while maintaining continuity.</li>
+<li><strong>Bias estimation</strong>: a polynomial expansion in MoDip and in the east offset from the receiver (measured on the sphere, so it holds at high latitude) is evaluated and the resulting system is solved via <a href="https://en.wikipedia.org/wiki/QR_decomposition">QR decomposition</a> to separate the ionospheric signal from the combined satellite-receiver biases.</li>
 <li><strong>Calibrated output</strong>: estimated biases are removed to provide the calibrated slant (sTEC) and vertical (vTEC) TEC values.</li>
 </ol>
 <hr />
@@ -1065,7 +1065,7 @@
 
 
 <h2 id="pytecgg.tec_calibration.extract_arcs" class="doc doc-heading">
-            <code class=" language-python"><span class="n">extract_arcs</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">threshold_abs</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span> <span class="n">threshold_std</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span> <span class="n">min_arc_length</span><span class="o">=</span><span class="mi">30</span><span class="p">,</span> <span class="n">max_gap</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">threshold_jump</span><span class="o">=</span><span class="mf">10.0</span><span class="p">,</span> <span class="n">level_weighting</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
+            <code class=" language-python"><span class="n">extract_arcs</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">threshold_abs</span><span class="o">=</span><span class="mf">1.0</span><span class="p">,</span> <span class="n">threshold_std</span><span class="o">=</span><span class="mf">5.0</span><span class="p">,</span> <span class="n">min_arc_duration</span><span class="o">=</span><span class="n">timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="mi">30</span><span class="p">),</span> <span class="n">max_gap</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">threshold_jump</span><span class="o">=</span><span class="mf">10.0</span><span class="p">,</span> <span class="n">level_weighting</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">min_arc_length</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span></code>
 
 <a href="#pytecgg.tec_calibration.extract_arcs" class="headerlink" title="Permanent link">&para;</a></h2>
 
@@ -1078,7 +1078,7 @@
 2. Identifies valid arcs, discarding short ones.
 3. Removes cycle-slip jumps within valid arcs.
 4. Corrects significant jumps between consecutive epochs.
-5. Calculates arc-levelled GFLC values.</p>
+5. Calculates arc-levelled GFLC values (sin²(elevation)-weighted).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -1138,11 +1138,12 @@
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Absolute threshold for detecting cycle slips; default is 5.</p>
+                <p>Absolute threshold on the Melbourne-Wübbena jump [m] for detecting
+cycle slips; default is 1 (about one GPS wide-lane cycle).</p>
               </div>
             </td>
             <td>
-                  <code>5.0</code>
+                  <code>1.0</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -1163,18 +1164,19 @@
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>min_arc_length</code>
+                <code>min_arc_duration</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="datetime.timedelta">timedelta</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Minimum number of consecutive valid observations for an arc; default is 30.</p>
+                <p>Minimum time from the first to the last valid observation of an arc,
+independent of the sampling rate; default is 30 minutes.</p>
               </div>
             </td>
             <td>
-                  <code>30</code>
+                  <code><span title="datetime.timedelta">timedelta</span>(minutes=30)</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -1218,9 +1220,26 @@
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Weighting of the per-arc phase-to-code levelling offset: None (plain
-mean, default) or "sin2" (sin²(elevation) weights; requires <code>ele</code>,
-i.e. calling <code>calculate_ipp</code> before <code>extract_arcs</code>).</p>
+                <p>Deprecated and ignored: the phase-to-code levelling offset is always
+weighted by sin²(elevation), which needs the <code>ele</code> column (call
+<code>calculate_ipp</code> before <code>extract_arcs</code>).</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>min_arc_length</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Deprecated, use <code>min_arc_duration</code>. Minimum number of valid epochs;
+when given it is used instead of <code>min_arc_duration</code>.</p>
               </div>
             </td>
             <td>
@@ -1262,7 +1281,7 @@ i.e. calling <code>calculate_ipp</code> before <code>extract_arcs</code>).</p>
 
 
 <h2 id="pytecgg.tec_calibration.calculate_tec" class="doc doc-heading">
-            <code class=" language-python"><span class="n">calculate_tec</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">batch_size_epochs</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span></code>
+            <code class=" language-python"><span class="n">calculate_tec</span><span class="p">(</span><span class="n">df</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">batch_duration</span><span class="o">=</span><span class="n">datetime</span><span class="o">.</span><span class="n">timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="mi">30</span><span class="p">),</span> <span class="n">exclude_bds_geo</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">batch_size_epochs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">bias_model</span><span class="o">=</span><span class="s1">'hybrid'</span><span class="p">)</span></code>
 
 <a href="#pytecgg.tec_calibration.calculate_tec" class="headerlink" title="Permanent link">&para;</a></h2>
 
@@ -1336,7 +1355,40 @@ i.e. calling <code>calculate_ipp</code> before <code>extract_arcs</code>).</p>
               </div>
             </td>
             <td>
-                  <code>3</code>
+                  <code>4</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>batch_duration</code>
+            </td>
+            <td>
+                  <code><span title="datetime.timedelta">timedelta</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Length of each calibration batch. Default is 30 minutes.</p>
+              </div>
+            </td>
+            <td>
+                  <code><span title="datetime.timedelta">timedelta</span>(minutes=30)</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>exclude_bds_geo</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Leave BeiDou GEO satellites (C01-C05, C59-C62) out of the fit; their
+rows are kept with null bias, stec and vtec. Default is True.</p>
+              </div>
+            </td>
+            <td>
+                  <code>True</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -1348,12 +1400,35 @@ i.e. calling <code>calculate_ipp</code> before <code>extract_arcs</code>).</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Length of each calibration batch, in minutes (despite the name).
-Default is 30.</p>
+                <p>Deprecated, use <code>batch_duration</code>. Batch length in minutes (despite
+the name); when given it is used instead of <code>batch_duration</code>.</p>
               </div>
             </td>
             <td>
-                  <code>30</code>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>bias_model</code>
+            </td>
+            <td>
+                  <code>(hybrid, arc, satellite)</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>How the arc biases of one satellite relate (each arc's bias is the
+satellite and receiver instrumental biases plus its own levelling
+error):
+- "arc": every arc gets its own free bias.
+- "satellite": all arcs of a satellite share one bias over the input.
+- "hybrid" (default): each arc keeps its own bias, pulled towards a
+  value shared by the satellite's arcs; arcs poorly constrained by the
+  data (short, noisy) move most.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#34;hybrid&#34;</code>
             </td>
           </tr>
       </tbody>

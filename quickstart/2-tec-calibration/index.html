@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -635,6 +635,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#bias-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bias model 🧩
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vertical-equivalent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -937,6 +948,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#bias-model" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bias model 🧩
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vertical-equivalent" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -982,33 +1004,47 @@
 <p>The calibration process is a fundamental step in GNSS-based ionospheric studies. Its goal is to estimate and remove the hardware-related inter-frequency biases (often referred to as Differential Code Biases, or DCBs) from both the transmitting satellites and the receiving hardware.</p>
 <p><code>PyTECGg</code> implements a modern version of the calibration algorithm described by <a href="https://link.springer.com/article/10.1007/s00190-006-0093-1"><strong>Ciraolo et al. (2007)</strong></a>. This approach addresses the systematic errors introduced during the "levelling" process (where carrier-phase observations are aligned with code-delay data) and accounts for the short-term instability of receiver biases.</p>
 <h2 id="how-it-works">How it works 💬<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
-<p>The calibration computes both slant TEC (<strong><abbr title="Slant Total Electron Content: the actual electron density along the satellite-receiver line of sight.">sTEC</abbr></strong>) and vertical TEC (<strong><abbr title="Vertical Total Electron Content: the slant TEC projected onto the vertical using a mapping function.">vTEC</abbr></strong>) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (<code>max_degree</code>, default is 3).</p>
-<p>To ensure temporal stability and account for intra-day variations of the hardware biases, the calibration is performed in time batches whose length, in minutes, is set by <code>batch_size_epochs</code>. This allows the model to remain responsive to ionospheric variations while mitigating the impact of code-delay multipath.</p>
+<p>The calibration computes both slant TEC (<strong><abbr title="Slant Total Electron Content: the actual electron density along the satellite-receiver line of sight.">sTEC</abbr></strong>) and vertical TEC (<strong><abbr title="Vertical Total Electron Content: the slant TEC projected onto the vertical using a mapping function.">vTEC</abbr></strong>) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (<code>max_polynomial_degree</code>, default is 4).</p>
+<p>To ensure temporal stability and account for intra-day variations of the hardware biases, the calibration is performed in time batches whose length is set by <code>batch_duration</code>. This allows the model to remain responsive to ionospheric variations while mitigating the impact of code-delay multipath.</p>
 <p>To calibrate your TEC data, you need the prepared <code>DataFrame</code> (containing arc-levelled combinations and <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr> coordinates) and the <code>GNSSContext</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.tec_calibration</span><span class="w"> </span><span class="kn">import</span> <span class="n">calculate_tec</span>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">timedelta</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.tec_calibration</span><span class="w"> </span><span class="kn">import</span> <span class="n">calculate_tec</span>
 
 <span class="n">df_calibrated</span> <span class="o">=</span> <span class="n">calculate_tec</span><span class="p">(</span>
     <span class="n">df_final</span><span class="p">,</span> 
     <span class="n">ctx</span><span class="o">=</span><span class="n">ctx</span><span class="p">,</span>
-    <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>
-    <span class="n">batch_size_epochs</span><span class="o">=</span><span class="mi">30</span>
+    <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
+    <span class="n">batch_duration</span><span class="o">=</span><span class="n">timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="mi">30</span><span class="p">),</span>
+    <span class="n">bias_model</span><span class="o">=</span><span class="s2">"hybrid"</span><span class="p">,</span>
 <span class="p">)</span>
 </code></pre></div>
 <p>Calibration Parameters:</p>
 <ul>
-<li><code>max_polynomial_degree</code>: maximum degree of the polynomial expansion used to model the ionosphere; default is 3.</li>
-<li><code>batch_size_epochs</code>: length of each batch <strong>in minutes</strong> (the name is historical; it does not depend on the sampling rate); smaller batches track bias variations more closely, while larger ones offer more stability; default is 30.</li>
+<li><code>max_polynomial_degree</code>: maximum degree of the polynomial expansion used to model the ionosphere; default is 4.</li>
+<li><code>batch_duration</code>: length of each batch, as a <code>timedelta</code>; smaller batches track bias variations more closely, while larger ones offer more stability; default is 30 minutes. It replaces <code>batch_size_epochs</code> (minutes, despite the name), which still works but is deprecated.</li>
+<li><code>bias_model</code>: how the biases of one satellite's arcs relate to each other (see below); default is <code>"hybrid"</code>.</li>
+<li><code>exclude_bds_geo</code>: leave BeiDou geostationary satellites (C01–C05, C59–C62) out of the fit; default is <code>True</code>. Their pierce points barely move, so the fit cannot tell their bias apart from the TEC above them, and including them degrades the biases of every other satellite. Their rows are kept, with null <code>bias</code>, <code>stec</code> and <code>vtec</code>.</li>
 </ul>
+<h2 id="bias-model">Bias model 🧩<a class="headerlink" href="#bias-model" title="Permanent link">&para;</a></h2>
+<p>Each arc's bias is the sum of the satellite and receiver instrumental biases, which are the same for every arc of that satellite through the day, and of the arc's own levelling error, which is not. <code>bias_model</code> sets how much the arcs of one satellite are allowed to differ:</p>
+<ul>
+<li><code>"arc"</code>: every arc gets its own free bias. Nothing is assumed about the arcs of a satellite; short or noisy arcs can absorb part of the ionosphere into their bias.</li>
+<li><code>"satellite"</code>: all arcs of a satellite share one bias over the whole input. No levelling error is allowed for, so a single bad arc (a missed cycle slip, strong irregularities) shifts that satellite's bias for the whole period; best suited to clean data.</li>
+<li><code>"hybrid"</code> (default): each arc keeps its own bias, pulled towards a value shared by the satellite's arcs. Arcs that the data constrain well (long, clean) barely move, while short or noisy ones move most. The allowed spread is fixed at 0.5 TECU (slant), weighted against the noise measured in each fit, so it needs no tuning per station.</li>
+</ul>
+<p><code>"arc"</code> is the model PyTECGg used up to 1.6.0. The observables used for a satellite never change within a run, so all its arcs share the same instrumental biases.</p>
 <h2 id="vertical-equivalent">Vertical Equivalent ↕️<a class="headerlink" href="#vertical-equivalent" title="Permanent link">&para;</a></h2>
 <p>While <code>vtec</code> provides a vertical estimation for each satellite's specific <abbr title="Ionospheric Pierce Point: the intersection between the signal path and the ionospheric thin-shell.">IPP</abbr>, the Vertical Equivalent (<strong><abbr title="Vertical Equivalent: the synthetic zenithal TEC estimated directly above the station.">VEq</abbr></strong>) represents the synthetic state of the ionosphere directly above the GNSS station (<abbr title="The point on the celestial sphere directly above a particular location (elevation 90°).">zenith</abbr>).</p>
-<p><code>veq</code> is derived from the constant coefficient of the ionospheric model computed during the calibration process. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's <abbr title="The point on the celestial sphere directly above a particular location (elevation 90°).">zenith</abbr> isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique, continuous value for the station.</p>
+<p><code>veq</code> is derived from the constant coefficient of the ionospheric model. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's <abbr title="The point on the celestial sphere directly above a particular location (elevation 90°).">zenith</abbr> isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique value for the station.</p>
+<p>As in the reference GG calibration, the model is fitted to the calibrated vertical TEC with its coefficients placed on time nodes <code>batch_duration</code> apart and interpolated linearly between them, so a single fit covers the whole period. A natural cubic spline through the node values then gives <code>veq</code> at every epoch; epochs beyond the first or last node supported by data are left null.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.tec_calibration</span><span class="w"> </span><span class="kn">import</span> <span class="n">calculate_vertical_equivalent</span>
 
 <span class="n">df_veq</span> <span class="o">=</span> <span class="n">calculate_vertical_equivalent</span><span class="p">(</span>
     <span class="n">df_calibrated</span><span class="p">,</span> 
     <span class="n">ctx</span><span class="o">=</span><span class="n">ctx</span><span class="p">,</span>
-    <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span>
-    <span class="n">batch_size_epochs</span><span class="o">=</span><span class="mi">30</span>
+    <span class="n">max_polynomial_degree</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
+    <span class="n">batch_duration</span><span class="o">=</span><span class="n">timedelta</span><span class="p">(</span><span class="n">minutes</span><span class="o">=</span><span class="mi">30</span><span class="p">)</span>
 <span class="p">)</span>
 </code></pre></div>
 <p><code>veq</code> becomes valuable for station-level time-series analysis, as it mitigates individual satellite vulnerabilities.</p>

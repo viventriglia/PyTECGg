@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../images/favicon.ico">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../../assets/_mkdocstrings.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1001,7 +1001,9 @@
 </code></pre></div>
 <h2 id="multi-day-analysis">Multi-day Analysis 🗓️<a class="headerlink" href="#multi-day-analysis" title="Permanent link">&para;</a></h2>
 <p>An easy way to process a long time series for a single station <code>STAT</code> is to concatenate observations before entering the calibration engine. This ensures that <code>extract_arcs</code> can track satellite arcs across day boundaries, preventing artificial bias jumps at midnight.</p>
-<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">polars</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pl</span>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">timedelta</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">polars</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pl</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pytecgg.parsing</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_rinex_obs</span><span class="p">,</span> <span class="n">read_rinex_nav</span>
 
 <span class="c1"># Collect and concatenate observations for station 'STAT'</span>
@@ -1041,7 +1043,9 @@
 <span class="n">df_geom</span> <span class="o">=</span> <span class="n">calculate_ipp</span><span class="p">(</span>
     <span class="n">df_lc</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">df_coords</span><span class="p">,</span> <span class="n">on</span><span class="o">=</span><span class="p">[</span><span class="s2">"sv"</span><span class="p">,</span> <span class="s2">"epoch"</span><span class="p">],</span> <span class="n">how</span><span class="o">=</span><span class="s2">"left"</span><span class="p">),</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">min_elevation</span><span class="o">=</span><span class="mi">20</span>
 <span class="p">)</span>
-<span class="n">df_arcs</span> <span class="o">=</span> <span class="n">extract_arcs</span><span class="p">(</span><span class="n">df_geom</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">min_arc_length</span><span class="o">=</span><span class="mi">120</span><span class="p">,</span> <span class="n">level_weighting</span><span class="o">=</span><span class="s2">"sin2"</span><span class="p">)</span>
+<span class="n">df_arcs</span> <span class="o">=</span> <span class="n">extract_arcs</span><span class="p">(</span>
+    <span class="n">df_geom</span><span class="p">,</span> <span class="n">ctx</span><span class="p">,</span> <span class="n">min_arc_duration</span><span class="o">=</span><span class="n">timedelta</span><span class="p">(</span><span class="n">hours</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<span class="p">)</span>
 
 <span class="c1"># Final calibrated products</span>
 <span class="n">df_cal</span> <span class="o">=</span> <span class="n">calculate_tec</span><span class="p">(</span><span class="n">df_arcs</span><span class="p">,</span> <span class="n">ctx</span><span class="o">=</span><span class="n">ctx</span><span class="p">)</span>
