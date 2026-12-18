@@ -125,20 +125,26 @@ def _select_best_combo_for_band_pair(
     ):
         return None
 
+    # Where each observable is present, computed once and shared by all combinations
+    present = {
+        column: df_pivot.get_column(column).is_not_null().to_numpy()
+        for column in phase1_candidates + phase2_candidates + code1_candidates + code2_candidates
+    }
+    coverage = {column: int(mask.sum()) for column, mask in present.items()}
+
     best_choice = None
     best_key = None
 
     for phase1, phase2, code1, code2 in product(
         phase1_candidates, phase2_candidates, code1_candidates, code2_candidates
     ):
-        joint_coverage = _complete_rows(df_pivot, [phase1, phase2, code1, code2])
+        joint_coverage = int(
+            (present[phase1] & present[phase2] & present[code1] & present[code2]).sum()
+        )
         if joint_coverage == 0:
             continue
 
-        total_coverage = sum(
-            int(df_pivot.get_column(column).is_not_null().sum())
-            for column in [phase1, phase2, code1, code2]
-        )
+        total_coverage = sum(coverage[column] for column in [phase1, phase2, code1, code2])
         suffix_penalty = (
             _suffix_rank(phase1, PHASE_CHAN_PRIORITY)
             + _suffix_rank(phase2, PHASE_CHAN_PRIORITY)
