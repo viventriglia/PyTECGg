@@ -62,16 +62,16 @@ from pytecgg.tec_calibration import (
     calculate_vertical_equivalent,
 )
 
-# Enrich context and compute coordinates
+# Enrich context and compute linear combinations
 ephem_dict = prepare_ephemeris(full_nav, ctx)
-df_coords = satellite_coordinates(all_obs["sv"], all_obs["epoch"], ephem_dict)
-
-# Compute satellites' geometry (with elevation cut), then extract arcs
 df_lc = calculate_linear_combinations(
     all_obs,
     ctx,
     selection_mode="availability",
 )
+
+# Compute coordinates and geometry (with elevation cut), then extract arcs
+df_coords = satellite_coordinates(df_lc["sv"], df_lc["epoch"], ephem_dict)
 df_geom = calculate_ipp(
     df_lc.join(df_coords, on=["sv", "epoch"], how="left"), ctx, min_elevation=20
 )
