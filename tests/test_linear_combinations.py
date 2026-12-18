@@ -6,6 +6,7 @@ import pytest
 from pytecgg.context import GNSSContext
 from pytecgg.linear_combinations.mw import _calculate_melbourne_wubbena
 from pytecgg.linear_combinations.gflc import _calculate_gflc_phase
+from pytecgg.linear_combinations.iflc import _calculate_iflc_phase
 from pytecgg.linear_combinations.cs_lol_detection import detect_cs_lol
 from pytecgg.linear_combinations.lc_calculation import calculate_linear_combinations
 from pytecgg.tec_calibration import extract_arcs
@@ -185,6 +186,26 @@ def test_detect_lol_and_slip_restart_after_missing_mw():
     assert [minutes[i] for i, lol in enumerate(out["is_loss_of_lock"]) if lol] == [2, 20]
     assert [minutes[i] for i, cs in enumerate(out["is_cycle_slip"]) if cs] == [5]
     assert out["is_cycle_slip"].null_count() == 2
+
+
+def test_iflc_phase_is_the_range_in_metres():
+    """Phases (in cycles) with a range and a dispersive delay must give the range back."""
+    f1, f2, c = 1575.42e6, 1227.60e6, 299_792_458.0
+    rng, iono1 = 22_000_000.0, 5.0
+    df = pl.DataFrame(
+        {"p1": [(rng - iono1) * f1 / c], "p2": [(rng - iono1 * f1**2 / f2**2) * f2 / c]}
+    )
+    iflc = df.select(_calculate_iflc_phase(pl.col("p1"), pl.col("p2"), f1, f2))
+    assert iflc.item() == pytest.approx(rng, abs=1e-5)
+
+
+def test_extract_arcs_leaves_iflc_phase_untouched():
+    """The satellite motion in iflc_phase is not a cycle slip to remove."""
+    df, ctx = _levelling_input()
+    df = df.with_columns(iflc_phase=pl.Series([2.2e7, 2.201e7, 2.202e7]))
+    out = extract_arcs(df, ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
+    assert out["iflc_phase"].to_list() == df["iflc_phase"].to_list()
+    assert "iflc_phase_fix" not in out.columns
 
 
 @pytest.mark.parametrize(

@@ -82,7 +82,7 @@ def _remove_cs_jumps(df: pl.DataFrame, threshold_jump: float = 10.0) -> pl.DataF
     """
     Fix GNSS combinations by removing cycle-slip jumps within valid arcs
 
-    For each column in `linear_combinations`, the function:
+    For `gflc_phase` and `mw`, the function:
     1. Calculates differences between consecutive observations within valid arcs
     2. Identifies cycle slip contributions, as the step between two lines fitted on
        the 4 epochs before and after each slip
@@ -107,7 +107,9 @@ def _remove_cs_jumps(df: pl.DataFrame, threshold_jump: float = 10.0) -> pl.DataF
     pl.DataFrame
         DataFrame with fixed columns (suffix '_fix') added
     """
-    predefined_lin_combs = ["gflc_phase", "mw", "iflc_phase"]
+    # Not iflc_phase: it follows the satellite range, whose change between epochs
+    # is far above any jump threshold
+    predefined_lin_combs = ["gflc_phase", "mw"]
     lin_combs = [lc_ for lc_ in predefined_lin_combs if lc_ in df.columns]
 
     if len(lin_combs) == 0:
