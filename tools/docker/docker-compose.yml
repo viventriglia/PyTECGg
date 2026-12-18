@@ -14,9 +14,9 @@ services:
       - H_IPP=${H_IPP:-450000}
       - MIN_ELEVATION=${MIN_ELEVATION:-20}
       - ARC_THRESHOLD_ABS=${ARC_THRESHOLD_ABS:-1}
-      - ARC_THRESHOLD_STD=${ARC_THRESHOLD_STD:-10}
-      - ARC_THRESHOLD_JUMP=${ARC_THRESHOLD_JUMP:-5}
-      - ARC_MIN_DURATION=${ARC_MIN_DURATION:-60}
+      - ARC_THRESHOLD_STD=${ARC_THRESHOLD_STD:-5}
+      - ARC_THRESHOLD_JUMP=${ARC_THRESHOLD_JUMP:-10}
+      - ARC_MIN_DURATION=${ARC_MIN_DURATION:-30}
     volumes:
       - ${INPUT_DIR:-./input}:/data/input
       - ${OUTPUT_DIR:-./output}:/data/output
