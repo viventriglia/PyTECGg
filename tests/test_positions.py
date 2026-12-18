@@ -3,6 +3,7 @@ import datetime
 import numpy as np
 import pytest
 import polars as pl
+from scipy.integrate import solve_ivp
 
 from pytecgg.satellites.kepler.orbits import _apply_geo_correction, _compute_anomalies
 from pytecgg.satellites import GNSS_CONSTANTS
@@ -10,16 +11,8 @@ from pytecgg.satellites import positions as positions_module
 from pytecgg.context import GNSSContext
 from pytecgg.parsing import read_rinex_obs, read_rinex_nav
 from pytecgg.satellites import prepare_ephemeris, satellite_coordinates
-
-
-# def test_numerical_output(ephemeris_data):
-#     pos, aux = satellite_coordinates(ephemeris_data, "G01", "GPS")
-
-#     assert pos.shape == (3,)
-#     assert aux.shape == (8,)
-
-#     expected_pos = np.array([1.6e7, 1.3e7, 2.1e7])
-#     assert np.allclose(pos, expected_pos, rtol=1e-2)
+from pytecgg.satellites.state_vector import coordinates as state_vector
+from pytecgg.satellites.state_vector.orbits import _glonass_acceleration
 
 
 def test_compute_anomalies():
@@ -177,3 +170,88 @@ def test_satellite_coordinates_empty_result_keeps_epoch_dtype():
     coords = satellite_coordinates(obs["sv"], obs["epoch"], {})
     assert coords.is_empty()
     assert obs.join(coords, on=["sv", "epoch"], how="left").height == 1
+
+
+# GLONASS state-vector propagation
+
+
+@pytest.fixture(scope="module")
+def glonass_ephem(test_data_dir):
+    ctx = GNSSContext(receiver_pos=(0.0, 0.0, 0.0), receiver_name="test", rinex_version="3.04", systems=["R"])
+    nav = read_rinex_nav(test_data_dir / "v3" / "nav" / "BRDC00WRD_R_20250870000_01D_MN.rnx")
+    return prepare_ephemeris(nav, ctx)
+
+
+@pytest.mark.parametrize("minutes", [-45, -10, 0, 15, 45])
+def test_glonass_integration_matches_tight_tolerance_solver(glonass_ephem, minutes):
+    """The fixed-step integration must agree with a much tighter adaptive one
+    over the whole span allowed between record and observation."""
+    const = GNSS_CONSTANTS["GLONASS"]
+    records = [r[0] for r in list(glonass_ephem.values())[:5]]
+    pos, vel, acc = (
+        np.array([[r[f"{name}{axis}"] for r in records] for axis in "XYZ"]) * 1000
+        for name in ("satPos", "vel", "accel")
+    )
+    delta_s = np.full(len(records), minutes * 60.0)
+
+    got = state_vector._state_vector_satellite_coordinates(pos, vel, acc, delta_s)
+
+    v0 = vel + const.we * np.array([-pos[1], pos[0], 0 * pos[0]])
+    for i in range(len(records)):
+
+        def rhs(_, y):
+            a = _glonass_acceleration(y[:3, None], acc[:, [i]], const.gm, const.c20, const.a)
+            return np.concatenate([y[3:], a[:, 0]])
+
+        sol = solve_ivp(
+            rhs, (0, delta_s[i]), np.concatenate([pos[:, i], v0[:, i]]), method="DOP853", rtol=1e-12, atol=1e-6
+        )
+        expected = state_vector._rotate_z(sol.y[:3, -1:], -const.we * delta_s[[i]])[:, 0]
+        assert np.linalg.norm(got[i] - expected) < 0.05
+
+
+def test_glonass_propagation_meets_next_record(glonass_ephem):
+    """Propagating a record onto the next one, 30 min later, must land within a
+    few metres: adding the lunisolar term without rotating it to the inertial
+    frame triples the typical mismatch."""
+    errors = []
+    for sv, records in glonass_ephem.items():
+        for rec, following in zip(records, records[1:]):
+            if following["datetime"] - rec["datetime"] != datetime.timedelta(minutes=30):
+                continue
+            gpst = following["datetime"] + datetime.timedelta(seconds=following["leap_seconds"])
+            coords = satellite_coordinates(pl.Series([sv]), pl.Series([gpst]), {sv: [rec]})
+            expected = np.array([following[f"satPos{axis}"] for axis in "XYZ"]) * 1000
+            errors.append(np.linalg.norm(coords.select("sat_x", "sat_y", "sat_z").to_numpy()[0] - expected))
+    assert len(errors) > 100
+    assert np.median(errors) < 3.5
+
+
+def test_glonass_invalid_and_missing_records(glonass_ephem):
+    """A record without velocity gives NaN with a warning, one without
+    lunisolar acceleration still works, and no record at all gives NaN."""
+    sv, records = next((sv, r) for sv, r in glonass_ephem.items() if len(r) > 3)
+    record = records[2]
+    epoch = pl.Series([record["datetime"] + datetime.timedelta(minutes=5)])
+
+    def position(**changes):
+        coords = satellite_coordinates(pl.Series([sv]), epoch, {sv: [{**record, **changes}]})
+        return coords.select("sat_x", "sat_y", "sat_z").to_numpy()[0]
+
+    full = position()
+    assert np.isfinite(full).all()
+    assert 0 < np.linalg.norm(position(accelX=None, accelY=None, accelZ=None) - full) < 10
+    with pytest.warns(RuntimeWarning, match=f"Calculation failed for {sv}"):
+        assert np.isnan(position(velX=None)).all()
+    with pytest.warns(RuntimeWarning, match=f"missing for {sv}"):
+        coords = satellite_coordinates(pl.Series([sv]), epoch, {})
+    assert coords["sat_x"].is_nan().all()
+
+
+def test_glonass_solver_options_are_deprecated_and_ignored(glonass_ephem):
+    sv, records = next(iter(glonass_ephem.items()))
+    args = (pl.Series([sv]), pl.Series([records[0]["datetime"]]), glonass_ephem)
+    expected = satellite_coordinates(*args)
+    for option in ({"t_res": 30.0}, {"error_estimate": "fine"}):
+        with pytest.warns(DeprecationWarning, match=next(iter(option))):
+            assert satellite_coordinates(*args, **option).equals(expected)

@@ -6,9 +6,11 @@ import pytest
 from pytecgg.context import GNSSContext
 from pytecgg.linear_combinations.mw import _calculate_melbourne_wubbena
 from pytecgg.linear_combinations.gflc import _calculate_gflc_phase
+from pytecgg.linear_combinations.iflc import _calculate_iflc_phase
 from pytecgg.linear_combinations.cs_lol_detection import detect_cs_lol
 from pytecgg.linear_combinations.lc_calculation import calculate_linear_combinations
 from pytecgg.tec_calibration import extract_arcs
+from pytecgg.tec_calibration.arcs import _remove_cs_jumps
 
 
 def test_mw_cycle_slip():
@@ -114,6 +116,40 @@ def test_detect_cs():
     assert cs_detections["epoch"][0] == datetime(2023, 1, 1, 0, 2, 0)
 
 
+def test_detect_cs_default_floor_catches_two_wide_lane_cycles():
+    """A 2 m MW jump (about 2.3 GPS wide-lane cycles) is a slip with the default 1 m floor."""
+    epochs = [datetime(2023, 1, 1) + timedelta(seconds=30 * i) for i in range(8)]
+    mw = [10.0, 10.05, 9.95, 10.0, 10.05, 12.0, 12.05, 11.95]
+    df = pl.DataFrame({"epoch": epochs, "sv": ["G01"] * 8, "mw": mw})
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[5]]
+
+
+def _mw_series(mw):
+    epochs = [datetime(2023, 1, 1) + timedelta(seconds=30 * i) for i in range(len(mw))]
+    return epochs, pl.DataFrame({"epoch": epochs, "sv": ["G01"] * len(mw), "mw": mw})
+
+
+def test_detect_cs_second_slip_soon_after_the_first():
+    """Sigma carries over a slip: a 1.5 m slip three epochs after a 2 m one is still caught
+    (with sigma reset to half a wide-lane wavelength the band would be about 2.1 m)."""
+    noise = [0.0, 0.04, -0.03, 0.02, -0.04, 0.03, -0.02, 0.04, -0.01, 0.0]
+    mw = [10 + e for e in noise] + [12.0, 12.03, 11.98] + [13.5 + e for e in noise]
+    epochs, df = _mw_series(mw)
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[10], epochs[13]]
+
+
+def test_detect_cs_level_change_below_the_floor_is_not_a_slip():
+    """A 0.8 m level change (below the 1 m floor) is not flagged and, left out of sigma,
+    does not hide a 1.2 m slip after it (with the level inside sigma, it would)."""
+    noise = [0.0, 0.03, -0.02, 0.01, -0.03, 0.02, -0.01, 0.03, -0.02, 0.0]
+    mw = [10 + e for e in noise * 3] + [10.8 + e for e in noise * 2] + [12.0 + e for e in noise]
+    epochs, df = _mw_series(mw)
+    cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
+    assert cs["epoch"].to_list() == [epochs[50]]
+
+
 def test_detect_lol():
     """Test loss-of-lock detection"""
     df = pl.DataFrame(
@@ -133,6 +169,71 @@ def test_detect_lol():
     lol_detections = result.filter(pl.col("is_loss_of_lock") == True)
     assert len(lol_detections) == 1
     assert lol_detections["epoch"][0] == datetime(2023, 1, 1, 0, 6, 0)
+
+
+def test_detect_lol_and_slip_restart_after_missing_mw():
+    """A null MW and a gap are losses of lock, and detection restarts after both."""
+    minutes = [0, 1, 2, 3, 4, 5, 20, 21, 22]
+    mw = [10.0, 10.1, None, 50.0, 50.1, 60.0, 5.0, 5.1, 5.0]
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(minutes=m) for m in minutes],
+            "sv": ["G01"] * len(mw),
+            "mw": mw,
+        }
+    )
+    out = detect_cs_lol(df, "G", max_gap=timedelta(minutes=2)).sort("epoch")
+    assert [minutes[i] for i, lol in enumerate(out["is_loss_of_lock"]) if lol] == [2, 20]
+    assert [minutes[i] for i, cs in enumerate(out["is_cycle_slip"]) if cs] == [5]
+    assert out["is_cycle_slip"].null_count() == 2
+
+
+def test_iflc_phase_is_the_range_in_metres():
+    """Phases (in cycles) with a range and a dispersive delay must give the range back."""
+    f1, f2, c = 1575.42e6, 1227.60e6, 299_792_458.0
+    rng, iono1 = 22_000_000.0, 5.0
+    df = pl.DataFrame(
+        {"p1": [(rng - iono1) * f1 / c], "p2": [(rng - iono1 * f1**2 / f2**2) * f2 / c]}
+    )
+    iflc = df.select(_calculate_iflc_phase(pl.col("p1"), pl.col("p2"), f1, f2))
+    assert iflc.item() == pytest.approx(rng, abs=1e-5)
+
+
+def test_extract_arcs_leaves_iflc_phase_untouched():
+    """The satellite motion in iflc_phase is not a cycle slip to remove."""
+    df, ctx = _levelling_input()
+    df = df.with_columns(iflc_phase=pl.Series([2.2e7, 2.201e7, 2.202e7]))
+    out = extract_arcs(df, ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
+    assert out["iflc_phase"].to_list() == df["iflc_phase"].to_list()
+    assert "iflc_phase_fix" not in out.columns
+
+
+@pytest.mark.parametrize(
+    "slips, gap_after, left",
+    [
+        ([10], None, 0.0),  # clean window: the TEC trend is kept
+        ([2], None, -0.3),  # too close to the arc start: one epoch of trend is lost
+        ([10, 12], None, -0.6),  # two slips in one window: one epoch lost for each
+        ([10], 11, -0.3),  # uneven epochs in the window
+    ],
+)
+def test_slip_repair_keeps_the_tec_trend(slips, gap_after, left):
+    """A 37 TECU slip on a TEC ramp of 0.3 TECU per epoch leaves no step in the arc."""
+    n = 20
+    phase = [0.3 * i + 37.0 * sum(i >= s for s in slips) for i in range(n)]
+    late = [gap_after is not None and i > gap_after for i in range(n)]
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(seconds=30 * (i + l)) for i, l in enumerate(late)],
+            "sv": ["G01"] * n,
+            "id_arc_valid": ["g01_001"] * n,
+            "is_cycle_slip": [i in slips for i in range(n)],
+            "gflc_phase": phase,
+        }
+    )
+    fixed = _remove_cs_jumps(df)["gflc_phase_fix"]
+    assert fixed[-1] - 0.3 * (n - 1) == pytest.approx(left, abs=1e-9)
+    assert fixed[0] == 0.0
 
 
 def test_calculate_lc_with_real_file(parsed_rinex_obs_data, real_context):
@@ -361,10 +462,11 @@ def test_extract_arcs_accepts_per_satellite_beidou_freq_meta():
             "gflc_phase": [10.0, 10.2, 10.4, 20.0, 20.2, 20.4],
             "gflc_code": [11.0, 11.2, 11.4, 21.0, 21.2, 21.4],
             "mw": [1.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+            "ele": [45.0] * 6,
         }
     )
 
-    result = extract_arcs(df, ctx, min_arc_length=1, max_gap=timedelta(minutes=1))
+    result = extract_arcs(df, ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
 
     assert not result.is_empty()
     assert "gflc_levelled" in result.columns
@@ -391,28 +493,28 @@ def _levelling_input():
     return df, ctx
 
 
-def test_extract_arcs_sin2_levelling_downweights_low_elevation():
+def test_extract_arcs_levelling_downweights_low_elevation():
     df, ctx = _levelling_input()
-    kw = dict(min_arc_length=1, max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    kw = dict(min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1), threshold_jump=100.0)
 
-    plain = extract_arcs(df, ctx, **kw)
-    sin2 = extract_arcs(df, ctx, level_weighting="sin2", **kw)
+    out = extract_arcs(df, ctx, **kw)
 
-    # plain mean offset = -2; sin² weights (1, 1, 0.25) give offset = -3/2.25 = -4/3
-    assert plain["gflc_levelled"][0] == pytest.approx(12.0)
-    assert sin2["gflc_levelled"][0] == pytest.approx(10.0 + (1 + 1 + 0.25 * 4) / 2.25)
+    # sin² weights (1, 1, 0.25) on phase - code (-1, -1, -4) give offset = -3/2.25 = -4/3
+    assert out["gflc_levelled"][0] == pytest.approx(10.0 + (1 + 1 + 0.25 * 4) / 2.25)
 
 
-def test_extract_arcs_sin2_levelling_requires_ele():
+def test_extract_arcs_requires_ele():
     df, ctx = _levelling_input()
     with pytest.raises(ValueError, match="ele"):
-        extract_arcs(
-            df.drop("ele"),
-            ctx,
-            min_arc_length=1,
-            max_gap=timedelta(minutes=1),
-            level_weighting="sin2",
-        )
+        extract_arcs(df.drop("ele"), ctx, min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1))
+
+
+def test_extract_arcs_level_weighting_is_deprecated_and_ignored():
+    df, ctx = _levelling_input()
+    kw = dict(min_arc_duration=timedelta(0), max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    with pytest.warns(DeprecationWarning, match="level_weighting"):
+        old = extract_arcs(df, ctx, level_weighting="sin2", **kw)
+    assert old["gflc_levelled"].to_list() == extract_arcs(df, ctx, **kw)["gflc_levelled"].to_list()
 
 
 def test_obs_overrides_force_exact_phase_and_code_observables():
@@ -596,3 +698,38 @@ def test_glonass_gflc_uses_full_precision_and_skips_unknown_channel():
     )
     assert r01["gflc_phase"] == pytest.approx(expected, abs=1e-6)
     assert df_lc.filter(pl.col("sv") == "R02")["gflc_phase"].to_list() == [None]
+
+
+@pytest.mark.parametrize("step_s", [1, 30])
+def test_extract_arcs_min_duration_is_independent_of_sampling(step_s):
+    """A 10-minute arc is kept with a 5-minute minimum and dropped with a
+    15-minute one, whatever the sampling rate."""
+    ctx = GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"])
+    ctx.freq_meta["G"] = (1575.42, 1227.60)
+    n = 600 // step_s + 1
+    df = pl.DataFrame(
+        {
+            "epoch": [datetime(2023, 1, 1) + timedelta(seconds=step_s * i) for i in range(n)],
+            "sv": ["G01"] * n,
+            "gflc_phase": [10.0] * n,
+            "gflc_code": [11.0] * n,
+            "mw": [1.0] * n,
+            "ele": [45.0] * n,
+        }
+    )
+    kw = dict(max_gap=timedelta(seconds=2 * step_s), threshold_jump=100.0)
+    kept = extract_arcs(df, ctx, min_arc_duration=timedelta(minutes=5), **kw)
+    dropped = extract_arcs(df, ctx, min_arc_duration=timedelta(minutes=15), **kw)
+    assert kept["id_arc_valid"].null_count() == 0
+    assert dropped["id_arc_valid"].null_count() == dropped.height
+
+
+def test_extract_arcs_min_arc_length_is_deprecated_but_works(recwarn):
+    df, ctx = _levelling_input()
+    kw = dict(max_gap=timedelta(minutes=1), threshold_jump=100.0)
+    with pytest.warns(DeprecationWarning, match="min_arc_length"):
+        kept = extract_arcs(df, ctx, min_arc_length=3, **kw)
+    with pytest.warns(DeprecationWarning):
+        dropped = extract_arcs(df, ctx, min_arc_length=4, **kw)
+    assert kept["id_arc_valid"].null_count() == 0
+    assert dropped["id_arc_valid"].null_count() == dropped.height

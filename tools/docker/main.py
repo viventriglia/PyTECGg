@@ -20,7 +20,7 @@ from utils import (
     ARC_THRESHOLD_ABS,
     ARC_THRESHOLD_STD,
     ARC_THRESHOLD_JUMP,
-    ARC_MIN_LENGTH,
+    ARC_MIN_DURATION,
     COLS_TO_KEEP,
     H_IPP,
     INPUT_DIR,
@@ -93,8 +93,7 @@ def run_calibration_pipeline(
         threshold_abs=ARC_THRESHOLD_ABS,
         threshold_std=ARC_THRESHOLD_STD,
         threshold_jump=ARC_THRESHOLD_JUMP,
-        min_arc_length=ARC_MIN_LENGTH,
-        level_weighting="sin2",
+        min_arc_duration=ARC_MIN_DURATION,
     )
 
     df_tec = calculate_tec(df_final, ctx=ctx)

@@ -34,73 +34,26 @@ def calculate_ipp(
     if df.is_empty():
         return df
 
-    sat_ecef = df.select(["sat_x", "sat_y", "sat_z"]).to_numpy()
-    xA, yA, zA = ctx.receiver_pos
-    xB, yB, zB = sat_ecef[:, 0], sat_ecef[:, 1], sat_ecef[:, 2]
-    h_ipp = ctx.h_ipp
+    sat = df.select(["sat_x", "sat_y", "sat_z"]).to_numpy()
+    rec = np.array(ctx.receiver_pos)
+    los = sat - rec
 
-    dx, dy, dz = xB - xA, yB - yA, zB - zA
+    # Pierce point rec + t * los on the thin shell (a sphere). The receiver is inside
+    # the shell, so the equation has one positive root, towards the satellite
+    a = (los**2).sum(axis=1)
+    b = 2 * los @ rec
+    c = rec @ rec - (RE + ctx.h_ipp) ** 2
+    t = (-b + np.sqrt(b**2 - 4 * a * c)) / (2 * a)
+    t[t > 1] = np.nan  # satellite below the shell
 
-    # Intersection segment-sphere (thin-shell approximation)
-    a = dx**2 + dy**2 + dz**2
-    b = 2 * (dx * xA + dy * yA + dz * zA)
-    c = xA**2 + yA**2 + zA**2 - (RE + h_ipp) ** 2
-
-    disc = b**2 - 4 * a * c
-    mask = disc >= 0
-
-    size_ = sat_ecef.shape[0]
-    lat_ipp = np.full(size_, np.nan, dtype=float)
-    lon_ipp = np.full(size_, np.nan, dtype=float)
-    azi = np.full(size_, np.nan, dtype=float)
-    ele = np.full(size_, np.nan, dtype=float)
-
-    if np.any(mask):
-        sqrt_disc = np.sqrt(disc[mask])
-        denom = 2 * a[mask]
-        t1 = (-b[mask] + sqrt_disc) / denom
-        t2 = (-b[mask] - sqrt_disc) / denom
-
-        # Choose valid t (0 <= t <= 1), preferring the smaller (closer) one
-        t1_valid = (t1 >= 0) & (t1 <= 1)
-        t2_valid = (t2 >= 0) & (t2 <= 1)
-
-        t = np.select(
-            [t1_valid & t2_valid, t1_valid, t2_valid],
-            [np.minimum(t1, t2), t1, t2],
-            default=np.nan,
-        )
-
-        valid_mask = ~np.isnan(t)
-        if np.any(valid_mask):
-            idx_out = np.flatnonzero(mask)[valid_mask]
-
-            x_ipp = xA + dx[mask][valid_mask] * t[valid_mask]
-            y_ipp = yA + dy[mask][valid_mask] * t[valid_mask]
-            z_ipp = zA + dz[mask][valid_mask] * t[valid_mask]
-
-            latv, lonv, _ = ecef2geodetic(x_ipp, y_ipp, z_ipp)
-            lat_ipp[idx_out] = latv
-            lon_ipp[idx_out] = lonv
-
-            rec_geodetic = ecef2geodetic(xA, yA, zA)
-            aziv, elev, _ = ecef2aer(
-                xB[mask][valid_mask],
-                yB[mask][valid_mask],
-                zB[mask][valid_mask],
-                *rec_geodetic,
-                deg=True,
-            )
-            azi[idx_out] = aziv
-            ele[idx_out] = elev
+    lat_ipp, lon_ipp, _ = ecef2geodetic(*(rec + t[:, None] * los).T)
+    azi, ele, _ = ecef2aer(*sat.T, *ecef2geodetic(*rec), deg=True)
+    geometry = np.column_stack([lat_ipp, lon_ipp, azi, ele])
+    geometry[np.isnan(t)] = np.nan
 
     df_result = df.with_columns(
-        [
-            pl.Series("lat_ipp", lat_ipp),
-            pl.Series("lon_ipp", lon_ipp),
-            pl.Series("azi", azi),
-            pl.Series("ele", ele),
-        ]
+        pl.Series(name, values)
+        for name, values in zip(["lat_ipp", "lon_ipp", "azi", "ele"], geometry.T)
     )
 
     if min_elevation is not None:

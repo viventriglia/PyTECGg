@@ -38,7 +38,7 @@ ctx = GNSSContext(
     receiver_pos=rec_pos,
     receiver_name=rec_name,
     rinex_version=rinex_version,
-    h_ipp=350_000,
+    h_ipp=450_000,
     systems=['G', 'E'],
 )
 ```
@@ -46,7 +46,7 @@ ctx = GNSSContext(
 Context parameters are:
 
 - `receiver_pos`, `receiver_name`, `rinex_version`: receiver position in ECEF coordinates (in meters), station identifier, and RINEX version string, respectively.
-- `h_ipp`: the height (in meters) of the Ionospheric Pierce Point (IPP). This defines the altitude of the theoretical "thin shell" used for vertical mapping (typically 350 km).
+- `h_ipp`: the height (in meters) of the Ionospheric Pierce Point (IPP). This defines the altitude of the theoretical "thin shell" used for vertical mapping; default 450 km. The best height varies with latitude, season, local time and solar activity; 450 km is the single value that worked best across latitudes in our checks.
 - `systems`: a list of constellation identifiers to be processed. `PyTECGg` supports `GPS` (`G`), `Galileo` (`E`), `GLONASS` (`R`), `BeiDou` (`C`), and `QZSS` (`J`). You can provide full names (*e.g.* `Galileo`) or symbols (*e.g.* `E`).
 
 Initialising this object is mandatory: it serves as the required argument for all subsequent processing steps, including cycle-slip detection, IPP calculation, and bias estimation.
@@ -66,7 +66,7 @@ Once data is loaded, you can use `summarise_rinex_data` to verify signal availab
     ```python
     from pytecgg.utils import summarise_rinex_data
 
-    summarise_rinex_data(obs_data, nav_dict)
+    summarise_rinex_data(df_obs, nav_dict)
     ```
 === "Example Output"
     ```text

@@ -6,33 +6,50 @@ The calibration process is a fundamental step in GNSS-based ionospheric studies.
 
 ## How it works 💬
 
-The calibration computes both slant TEC (**sTEC**) and vertical TEC (**vTEC**) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (`max_degree`, default is 3).
+The calibration computes both slant TEC (**sTEC**) and vertical TEC (**vTEC**) by modeling the ionosphere as a thin shell at a fixed altitude. The spatial variation of the ionospheric delay is represented using a polynomial expansion of the shell up to a configurable degree (`max_polynomial_degree`, default is 4).
 
-To ensure temporal stability and account for intra-day variations of the hardware biases, the calibration is performed in time batches whose length, in minutes, is set by `batch_size_epochs`. This allows the model to remain responsive to ionospheric variations while mitigating the impact of code-delay multipath.
+To ensure temporal stability and account for intra-day variations of the hardware biases, the calibration is performed in time batches whose length is set by `batch_duration`. This allows the model to remain responsive to ionospheric variations while mitigating the impact of code-delay multipath.
 
 To calibrate your TEC data, you need the prepared `DataFrame` (containing arc-levelled combinations and IPP coordinates) and the `GNSSContext`:
 
 ```python
+from datetime import timedelta
+
 from pytecgg.tec_calibration import calculate_tec
 
 df_calibrated = calculate_tec(
     df_final, 
     ctx=ctx,
-    max_polynomial_degree=3,
-    batch_size_epochs=30
+    max_polynomial_degree=4,
+    batch_duration=timedelta(minutes=30),
+    bias_model="hybrid",
 )
 ```
 
 Calibration Parameters:
 
-- `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 3.
-- `batch_size_epochs`: length of each batch **in minutes** (the name is historical; it does not depend on the sampling rate); smaller batches track bias variations more closely, while larger ones offer more stability; default is 30.
+- `max_polynomial_degree`: maximum degree of the polynomial expansion used to model the ionosphere; default is 4.
+- `batch_duration`: length of each batch, as a `timedelta`; smaller batches track bias variations more closely, while larger ones offer more stability; default is 30 minutes. It replaces `batch_size_epochs` (minutes, despite the name), which still works but is deprecated.
+- `bias_model`: how the biases of one satellite's arcs relate to each other (see below); default is `"hybrid"`.
+- `exclude_bds_geo`: leave BeiDou geostationary satellites (C01–C05, C59–C62) out of the fit; default is `True`. Their pierce points barely move, so the fit cannot tell their bias apart from the TEC above them, and including them degrades the biases of every other satellite. Their rows are kept, with null `bias`, `stec` and `vtec`.
+
+## Bias model 🧩
+
+Each arc's bias is the sum of the satellite and receiver instrumental biases, which are the same for every arc of that satellite through the day, and of the arc's own levelling error, which is not. `bias_model` sets how much the arcs of one satellite are allowed to differ:
+
+- `"arc"`: every arc gets its own free bias. Nothing is assumed about the arcs of a satellite; short or noisy arcs can absorb part of the ionosphere into their bias.
+- `"satellite"`: all arcs of a satellite share one bias over the whole input. No levelling error is allowed for, so a single bad arc (a missed cycle slip, strong irregularities) shifts that satellite's bias for the whole period; best suited to clean data.
+- `"hybrid"` (default): each arc keeps its own bias, pulled towards a value shared by the satellite's arcs. Arcs that the data constrain well (long, clean) barely move, while short or noisy ones move most. The allowed spread is fixed at 0.5 TECU (slant), weighted against the noise measured in each fit, so it needs no tuning per station.
+
+`"arc"` is the model PyTECGg used up to 1.6.0. The observables used for a satellite never change within a run, so all its arcs share the same instrumental biases.
 
 ## Vertical Equivalent ↕️
 
 While `vtec` provides a vertical estimation for each satellite's specific IPP, the Vertical Equivalent (**VEq**) represents the synthetic state of the ionosphere directly above the GNSS station (zenith).
 
-`veq` is derived from the constant coefficient of the ionospheric model computed during the calibration process. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's zenith isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique, continuous value for the station.
+`veq` is derived from the constant coefficient of the ionospheric model. Since the model is centered on the receiver's coordinates, evaluating the polynomial at the station's zenith isolates the local ionospheric contribution, effectively filtering out spatial gradients captured by different satellites and providing a unique value for the station.
+
+As in the reference GG calibration, the model is fitted to the calibrated vertical TEC with its coefficients placed on time nodes `batch_duration` apart and interpolated linearly between them, so a single fit covers the whole period. A natural cubic spline through the node values then gives `veq` at every epoch; epochs beyond the first or last node supported by data are left null.
 
 ```python
 from pytecgg.tec_calibration import calculate_vertical_equivalent
@@ -40,8 +57,8 @@ from pytecgg.tec_calibration import calculate_vertical_equivalent
 df_veq = calculate_vertical_equivalent(
     df_calibrated, 
     ctx=ctx,
-    max_polynomial_degree=3,
-    batch_size_epochs=30
+    max_polynomial_degree=4,
+    batch_duration=timedelta(minutes=30)
 )
 ```
 

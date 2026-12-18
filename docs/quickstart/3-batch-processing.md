@@ -30,6 +30,8 @@ download_nav_bkg(
 An easy way to process a long time series for a single station `STAT` is to concatenate observations before entering the calibration engine. This ensures that `extract_arcs` can track satellite arcs across day boundaries, preventing artificial bias jumps at midnight.
 
 ```python
+from datetime import timedelta
+
 import polars as pl
 from pytecgg.parsing import read_rinex_obs, read_rinex_nav
 
@@ -73,7 +75,9 @@ df_lc = calculate_linear_combinations(
 df_geom = calculate_ipp(
     df_lc.join(df_coords, on=["sv", "epoch"], how="left"), ctx, min_elevation=20
 )
-df_arcs = extract_arcs(df_geom, ctx, min_arc_length=120, level_weighting="sin2")
+df_arcs = extract_arcs(
+    df_geom, ctx, min_arc_duration=timedelta(hours=1)
+)
 
 # Final calibrated products
 df_cal = calculate_tec(df_arcs, ctx=ctx)

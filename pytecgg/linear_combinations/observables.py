@@ -125,20 +125,26 @@ def _select_best_combo_for_band_pair(
     ):
         return None
 
+    # Where each observable is present, computed once and shared by all combinations
+    present = {
+        column: df_pivot.get_column(column).is_not_null().to_numpy()
+        for column in phase1_candidates + phase2_candidates + code1_candidates + code2_candidates
+    }
+    coverage = {column: int(mask.sum()) for column, mask in present.items()}
+
     best_choice = None
     best_key = None
 
     for phase1, phase2, code1, code2 in product(
         phase1_candidates, phase2_candidates, code1_candidates, code2_candidates
     ):
-        joint_coverage = _complete_rows(df_pivot, [phase1, phase2, code1, code2])
+        joint_coverage = int(
+            (present[phase1] & present[phase2] & present[code1] & present[code2]).sum()
+        )
         if joint_coverage == 0:
             continue
 
-        total_coverage = sum(
-            int(df_pivot.get_column(column).is_not_null().sum())
-            for column in [phase1, phase2, code1, code2]
-        )
+        total_coverage = sum(coverage[column] for column in [phase1, phase2, code1, code2])
         suffix_penalty = (
             _suffix_rank(phase1, PHASE_CHAN_PRIORITY)
             + _suffix_rank(phase2, PHASE_CHAN_PRIORITY)
@@ -347,66 +353,3 @@ def select_observable_pair_from_pivot(
         return None
 
     return max(ranked_choices, key=lambda item: item[0])[1]
-
-
-def select_observable_pair(
-    obs_data: pl.DataFrame,
-    system: str,
-    rinex_version: str,
-    selection_mode: SelectionMode = "quality",
-    band_override: tuple[str, str] | None = None,
-    obs_override: dict[str, tuple[str, str]] | None = None,
-) -> Optional[SelectedSignalPair]:
-    """
-    Select a coherent dual-frequency band pair and the best phase/code observables
-    within that pair for a given GNSS system.
-
-    Parameters
-    ----------
-    obs_data : pl.DataFrame
-        DataFrame with columns ['epoch', 'sv', 'observable', 'value'].
-    system : str
-        GNSS system identifier ("G", "R", "E", "C", "J") or full name.
-    rinex_version : str
-        RINEX version ("2" or "3"). Present for API compatibility and future policies.
-    selection_mode : {"quality", "availability", "legacy"}
-        Policy used to rank viable band pairs.
-    band_override : tuple[str, str] | None
-        Optional user-forced band pair. Bands can be provided in any order, for
-        example ("L1", "L5") or ("L5", "L1").
-    obs_override : dict[str, tuple[str, str]] | None
-        Optional fully specified phase/code observable pin, for example
-        ``{"phase": ("L1P", "L2X"), "code": ("C1X", "C2P")}``. Takes precedence
-        over ``band_override`` and ``selection_mode``.
-
-    Returns
-    -------
-    SelectedSignalPair | None
-        The selected coherent band pair with phase/code observables, or None if no
-        viable combination is available.
-    """
-    del rinex_version
-
-    if "system" not in obs_data.columns:
-        obs_data = obs_data.with_columns([pl.col("sv").str.slice(0, 1).alias("system")])
-
-    system_symbol = _normalise_system(system)
-    df_sys = obs_data.filter(pl.col("system") == system_symbol)
-    if df_sys.is_empty():
-        return None
-
-    df_pivot = df_sys.pivot(
-        values="value",
-        index=["epoch", "sv"],
-        on="observable",
-        aggregate_function="first",
-    )
-
-    return select_observable_pair_from_pivot(
-        df_pivot,
-        system=system_symbol,
-        selection_mode=selection_mode,
-        band_override=band_override,
-        obs_override=obs_override,
-    )
-

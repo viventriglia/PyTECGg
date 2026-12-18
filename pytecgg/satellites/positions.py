@@ -1,12 +1,16 @@
 import datetime
 import warnings
-from typing import Any, Union
+from typing import Any, Optional, Union
 
 import numpy as np
 import polars as pl
 
 from pytecgg.context import SUPPORTED_SYSTEMS
-from pytecgg.satellites.constants import GPS_EPOCH, KEPLERIAN_POSITION_FIELDS
+from pytecgg.satellites.constants import (
+    DEFAULT_LEAP_SECONDS_UTC_GPST,
+    GPS_EPOCH,
+    KEPLERIAN_POSITION_FIELDS,
+)
 from pytecgg.satellites.kepler.coordinates import _kepler_satellite_coordinates
 from pytecgg.satellites.state_vector.coordinates import (
     _state_vector_satellite_coordinates,
@@ -142,42 +146,46 @@ def _keplerian_coordinates(
     )
 
 
-def _state_vector_coordinates(df_joined: pl.DataFrame, **kwargs: Any) -> pl.DataFrame:
+def _state_vector_coordinates(df_joined: pl.DataFrame) -> pl.DataFrame:
     """
-    Compute GLONASS coordinates by state-vector integration, one row at a time.
+    Compute GLONASS coordinates by state-vector integration.
 
     ``df_joined`` is the join_asof result of observations (sv, epoch) with the
-    nearest ephemeris message; rows without one have null ``satPosX``.
+    nearest ephemeris message; rows without one have null ``satPosX`` and get NaN.
     """
-    missing_eph = set()
-    calculation_failed = set()
+    groups = [[f"{name}{axis}" for axis in "XYZ"] for name in ("satPos", "vel", "accel")]
 
-    data_rows = df_joined.to_dicts()
-    x = np.full(len(data_rows), np.nan)
-    y = np.full(len(data_rows), np.nan)
-    z = np.full(len(data_rows), np.nan)
+    # Fields that no record carries, e.g. when there are no GLONASS records at all
+    df = df_joined.with_columns(
+        pl.lit(None, dtype=pl.Float64).alias(field)
+        for field in [*sum(groups, []), "leap_seconds"]
+        if field not in df_joined.columns
+    )
+    has_eph = df["satPosX"].is_not_null().to_numpy()
+    df_valid = df.filter(pl.Series(has_eph))
 
-    for i, row in enumerate(data_rows):
-        sv_id = row["sv"]
+    # km → m
+    pos, vel, acc = (
+        df_valid.select(pl.col(group).cast(pl.Float64)).to_numpy().T * 1000 for group in groups
+    )
+    eph_unix_s = df_valid["datetime"].dt.epoch("us").to_numpy() / 1e6
+    # epoch is GPST, GLONASS ephemeris epochs are UTC: UTC = GPST - leap seconds
+    leap_seconds = df_valid["leap_seconds"].fill_null(DEFAULT_LEAP_SECONDS_UTC_GPST).to_numpy()
+    delta_s = df_valid["epoch"].dt.epoch("us").to_numpy() / 1e6 - eph_unix_s - leap_seconds
 
-        # If satPosX is None, no ephemeris was found within tolerance in join_asof
-        if row.get("satPosX") is None:
-            missing_eph.add(sv_id)
-            continue
+    xyz = np.full((df.height, 3), np.nan)
+    xyz[has_eph] = _state_vector_satellite_coordinates(
+        # Only the lunisolar acceleration may be missing
+        pos, vel, np.nan_to_num(acc), delta_s
+    )
 
-        try:
-            pos = _state_vector_satellite_coordinates(row, row["epoch"], **kwargs)
-            if pos is not None and pos.size == 3:
-                x[i], y[i], z[i] = pos
-            else:
-                calculation_failed.add(sv_id)
-        except Exception:
-            calculation_failed.add(sv_id)
-
-    _emit_warnings("GLONASS", missing_eph, calculation_failed)
+    sv_arr = df["sv"].to_numpy()
+    failed = has_eph & ~np.isfinite(xyz).all(axis=1)
+    xyz[failed] = np.nan
+    _emit_warnings("GLONASS", set(sv_arr[~has_eph]), set(sv_arr[failed]))
 
     return pl.DataFrame(
-        {"sv": df_joined["sv"], "epoch": df_joined["epoch"], "sat_x": x, "sat_y": y, "sat_z": z}
+        {"sv": df["sv"], "epoch": df["epoch"], "sat_x": xyz[:, 0], "sat_y": xyz[:, 1], "sat_z": xyz[:, 2]}
     )
 
 
@@ -185,7 +193,8 @@ def satellite_coordinates(
     sv_ids: pl.Series,
     epochs: pl.Series,
     ephem_dict: dict[str, Union[dict[str, Any], list[dict[str, Any]]]],
-    **kwargs: Any,
+    t_res: Optional[float] = None,
+    error_estimate: Optional[str] = None,
 ) -> pl.DataFrame:
     """
     Compute Earth-Centered Earth-Fixed (ECEF) coordinates for GNSS satellites.
@@ -202,19 +211,11 @@ def satellite_coordinates(
     ephem_dict : dict
         Ephemeris data as returned by `prepare_ephemeris`: {sv_id: list[dict]}.
         For Keplerian systems a single dict per satellite is also accepted.
-    **kwargs : Any
-        Additional parameters for GLONASS state-vector propagation:
-        - t_res : float or None, optional
-            Time resolution (in seconds) for sampling the ODE solver solution
-            - if float: the trajectory is sampled at fixed intervals
-            - if None (default): the solver selects internal time steps automatically.
-        - error_estimate : Literal["coarse", "normal", "fine"], optional
-            Error tolerance level:
-            - "coarse": ~2000 meters precision, faster
-            - "normal": ~200 meters precision, balanced (default)
-            - "fine": ~20 meters precision, slower
-
-        These additional parameters are ignored for non-GLONASS systems
+    t_res : float, optional
+        Deprecated and ignored: it never changed the returned positions.
+    error_estimate : str, optional
+        Deprecated and ignored: GLONASS orbits are now always integrated with a
+        numerical error of a few centimetres at most.
 
     Returns
     -------
@@ -222,6 +223,15 @@ def satellite_coordinates(
         DataFrame with columns: 'sv', 'epoch', 'sat_x', 'sat_y', 'sat_z'
         containing satellite ECEF coordinates in meters
     """
+    for name, value in (("t_res", t_res), ("error_estimate", error_estimate)):
+        if value is not None:
+            warnings.warn(
+                f"`{name}` is deprecated and ignored: GLONASS orbits are always "
+                "integrated with centimetre-level numerical error.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+
     unique_svs = sv_ids.unique().to_list()
     systems_in_data = {sv[0] for sv in unique_svs if sv[0] in PREFIX_MAP}
 
@@ -253,7 +263,7 @@ def satellite_coordinates(
                     infer_schema_length=len(eph_list),
                 ).sort("datetime")
             else:
-                df_eph = pl.DataFrame(schema={"sv": pl.String, "datetime": pl.Datetime})
+                df_eph = pl.DataFrame(schema={"sv": pl.String, "datetime": epochs.dtype})
 
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", message=_SORTEDNESS_WARNING)
@@ -266,7 +276,7 @@ def satellite_coordinates(
                     tolerance="45m",
                 )
 
-            results.append(_state_vector_coordinates(df_joined, **kwargs))
+            results.append(_state_vector_coordinates(df_joined))
 
         else:
             sys_ephem_dict = {

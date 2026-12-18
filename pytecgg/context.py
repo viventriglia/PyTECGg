@@ -33,7 +33,8 @@ class GNSSContext:
         The version of the source RINEX file (e.g., "2.11", "3.04").
     h_ipp : float
         The altitude of the thin-shell ionospheric model in meters.
-        Default is 350,000 m (350 km).
+        Default is 450,000 m (450 km), which brought calibrated TEC closest to
+        independent DCB-based TEC at low, mid and high latitude in local checks.
     systems : list[str]
         List of active GNSS constellations, accepting full names or symbols:
         GPS (G), GLONASS (R), Galileo (E), BeiDou (C), QZSS (J).
@@ -75,7 +76,7 @@ class GNSSContext:
     receiver_pos: tuple[float, float, float]
     receiver_name: str
     rinex_version: str
-    h_ipp: float = 350_000
+    h_ipp: float = 450_000
     systems: list[str] = field(default_factory=list)
     glonass_channels: dict[str, int] = field(default_factory=dict)
     freq_meta: dict[str, Any] = field(default_factory=dict)
@@ -109,7 +110,7 @@ class GNSSContext:
 
         if not (250_000 <= self.h_ipp <= 500_000):
             warnings.warn(
-                f"'h_ipp' value of {self.h_ipp}m looks unusual, as typical values are between 200km and 500km. This is fine if intentional.",
+                f"'h_ipp' value of {self.h_ipp}m looks unusual, as typical values are between 250km and 500km. This is fine if intentional.",
                 UserWarning,
             )
 

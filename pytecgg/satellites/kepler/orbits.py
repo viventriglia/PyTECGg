@@ -1,21 +1,8 @@
-import warnings
 from typing import Optional
 
 import numpy as np
 
 from ..constants import BDT_OFFSET_FROM_GPST, TOL_KEPLER
-
-
-def _is_ephemeris_valid(data: dict, sv_id: str, required_keys: dict) -> bool:
-    """Check ephemeris validaty against required keys"""
-    missing = [k for k in required_keys if k not in data or data[k] is None]
-    if missing:
-        warnings.warn(
-            f"Satellite {sv_id} | Missing ephemeris parameters: {missing}",
-            RuntimeWarning,
-        )
-        return False
-    return True
 
 
 def _compute_time_elapsed(

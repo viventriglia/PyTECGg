@@ -2,7 +2,7 @@ import os
 import logging
 import warnings
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timedelta
 from importlib.metadata import version
 
 import matplotlib.pyplot as plt
@@ -21,12 +21,12 @@ SAVE_STATIC_PLOTS = os.getenv("SAVE_STATIC_PLOTS", "True").lower() == "true"
 SAVE_INTERACTIVE_PLOTS = os.getenv("SAVE_INTERACTIVE_PLOTS", "False").lower() == "true"
 PLOT_DPI = int(os.getenv("PLOT_DPI", "300"))
 
-H_IPP = float(os.getenv("H_IPP", "350000"))
+H_IPP = float(os.getenv("H_IPP", "450000"))
 MIN_ELEVATION = float(os.getenv("MIN_ELEVATION", "20"))
-ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "10"))
-ARC_THRESHOLD_STD = float(os.getenv("ARC_THRESHOLD_STD", "10"))
-ARC_THRESHOLD_JUMP = float(os.getenv("ARC_THRESHOLD_JUMP", "5"))
-ARC_MIN_LENGTH = int(os.getenv("ARC_MIN_LENGTH", "120"))
+ARC_THRESHOLD_ABS = float(os.getenv("ARC_THRESHOLD_ABS", "1"))
+ARC_THRESHOLD_STD = float(os.getenv("ARC_THRESHOLD_STD", "5"))
+ARC_THRESHOLD_JUMP = float(os.getenv("ARC_THRESHOLD_JUMP", "10"))
+ARC_MIN_DURATION = timedelta(minutes=float(os.getenv("ARC_MIN_DURATION", "30")))
 
 INPUT_DIR = Path("/data/input")
 OUTPUT_DIR = Path("/data/output")
@@ -88,7 +88,6 @@ def setup_logging():
         handlers.append(file_handler)
 
     logging.basicConfig(level=log_level, format="%(message)s", handlers=handlers)
-    logging.getLogger("numba").setLevel(logging.WARNING)
     logging.getLogger("matplotlib").setLevel(logging.WARNING)
     logging.getLogger("PIL").setLevel(logging.WARNING)
 
