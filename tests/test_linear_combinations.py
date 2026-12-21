@@ -315,7 +315,7 @@ def test_selection_mode_quality_prefers_l1_l5_when_available():
     df_lc = calculate_linear_combinations(obs_df, ctx, selection_mode="quality")
 
     assert not df_lc.is_empty()
-    assert ctx.freq_meta["G"] == (1176.45, 1575.42)
+    assert ctx.freq_meta["G"] == {"G01": (1176.45, 1575.42)}
 
 
 def test_selection_mode_availability_prefers_more_complete_pair():
@@ -370,7 +370,7 @@ def test_selection_mode_availability_prefers_more_complete_pair():
 
     assert not df_lc.is_empty()
     assert df_lc.height == 2
-    assert ctx.freq_meta["G"] == (1227.6, 1575.42)
+    assert ctx.freq_meta["G"] == {"G01": (1227.6, 1575.42)}
 
 
 def test_band_overrides_force_user_selected_pair():
@@ -392,7 +392,51 @@ def test_band_overrides_force_user_selected_pair():
     )
 
     assert not df_lc.is_empty()
-    assert ctx.freq_meta["G"] == (1176.45, 1575.42)
+    assert ctx.freq_meta["G"] == {"G01": (1176.45, 1575.42)}
+
+
+def _gps_obs(rows):
+    """Long-form GPS observations from {sv: {observable: n_epochs}}, values arbitrary."""
+    t0 = datetime(2023, 1, 1)
+    data = [
+        (t0 + timedelta(seconds=30 * i), sv, obs, 1000.0 + i)
+        for sv, observables in rows.items()
+        for obs, n in observables.items()
+        for i in range(n)
+    ]
+    return pl.DataFrame(data, schema=["epoch", "sv", "observable", "value"], orient="row")
+
+
+def test_gps_selection_is_per_satellite():
+    """A satellite with L5 uses L1/L5 although another satellite has only L1/L2."""
+    ctx = GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"])
+    obs = _gps_obs({
+        "G01": {o: 40 for o in ["L1C", "C1C", "L2W", "C2W", "L5Q", "C5Q"]},
+        "G02": {o: 40 for o in ["L1C", "C1C", "L2W", "C2W"]},
+    })
+    df_lc = calculate_linear_combinations(obs, ctx)
+    used = dict(df_lc.select("sv", "gflc_phase_obs_used").unique().iter_rows())
+    assert used == {"G01": "L5Q,L1C", "G02": "L2W,L1C"}
+    assert ctx.freq_meta["G"] == {"G01": (1176.45, 1575.42), "G02": (1227.6, 1575.42)}
+
+
+def test_channel_priority_wins_within_coverage_tolerance():
+    """One missing L1C epoch out of 40 must not switch the satellite to L1L;
+    selection_mode="availability" still takes the most complete observables."""
+    rows = {"G01": {"L1C": 39, "C1C": 39, "L1L": 40, "C1L": 40, "L2W": 40, "C2W": 40}}
+    df_q = calculate_linear_combinations(_gps_obs(rows), GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"]))
+    df_a = calculate_linear_combinations(_gps_obs(rows), GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"]),
+                                         selection_mode="availability")
+    assert df_q["gflc_phase_obs_used"][0] == "L2W,L1C"
+    assert df_a["gflc_phase_obs_used"][0] == "L2W,L1L"
+
+
+def test_gps_l2_prefers_w_over_l2c():
+    ctx = GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["G"])
+    obs = _gps_obs({"G01": {o: 40 for o in ["L1C", "C1C", "L2W", "C2W", "L2X", "C2X"]}})
+    df_lc = calculate_linear_combinations(obs, ctx)
+    assert df_lc["gflc_phase_obs_used"][0] == "L2W,L1C"
+    assert df_lc["gflc_code_obs_used"][0] == "C2W,C1C"
 
 
 def test_beidou_selection_is_per_satellite():
@@ -548,7 +592,6 @@ def test_obs_overrides_force_exact_phase_and_code_observables():
     # Bands ordered by frequency: L2 (1227.6) first, L1 (1575.42) second
     assert df_lc["gflc_phase_obs_used"].to_list() == ["L2X,L1P"]
     assert df_lc["gflc_code_obs_used"].to_list() == ["C2W,C1X"]
-    # Non-BeiDou system routed per-sv when an override exists -> dict freq_meta
     assert ctx.freq_meta["G"] == {"G01": (1227.6, 1575.42)}
 
 
@@ -671,8 +714,8 @@ def test_beidou_band_override_is_applied_per_satellite():
 
 def test_glonass_gflc_uses_full_precision_and_skips_unknown_channel():
     """GLONASS frequencies depend on the channel; computing them in float32
-    shifts GFLC by tens of TECU. A satellite with no channel must be null,
-    not crash the whole run."""
+    shifts GFLC by tens of TECU. A satellite with no channel is left out,
+    without crashing the whole run."""
     ctx = GNSSContext((0.0, 0.0, 0.0), "TEST", "3.04", systems=["R"])
     ctx.glonass_channels = {"R01": -7}
     values = {"L1C": 1.2e8, "L2C": 0.95e8, "C1C": 22_000_000.0, "C2C": 22_000_005.0}
@@ -697,7 +740,7 @@ def test_glonass_gflc_uses_full_precision_and_skips_unknown_channel():
         * (1 / 40.308) * (f1**2 * f2**2) / (f1**2 - f2**2) / 1e16
     )
     assert r01["gflc_phase"] == pytest.approx(expected, abs=1e-6)
-    assert df_lc.filter(pl.col("sv") == "R02")["gflc_phase"].to_list() == [None]
+    assert "R02" not in df_lc["sv"].to_list()
 
 
 @pytest.mark.parametrize("step_s", [1, 30])

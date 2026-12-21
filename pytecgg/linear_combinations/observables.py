@@ -9,7 +9,9 @@ from pytecgg.context import SUPPORTED_SYSTEMS
 
 from .constants import (
     BAND_PAIR_PRIORITY_BY_MODE,
+    CHAN_PRIORITY_BY_BAND,
     CODE_CHAN_PRIORITY,
+    COVERAGE_TOLERANCE,
     FREQ_BANDS,
     PHASE_CHAN_PRIORITY,
 )
@@ -110,6 +112,7 @@ def _candidate_columns(
 
 def _select_best_combo_for_band_pair(
     df_pivot: pl.DataFrame,
+    system: str,
     band1: str,
     band2: str,
     selection_mode: SelectionMode,
@@ -132,9 +135,10 @@ def _select_best_combo_for_band_pair(
     }
     coverage = {column: int(mask.sum()) for column, mask in present.items()}
 
-    best_choice = None
-    best_key = None
+    def rank(obs: str, default: list[str]) -> int:
+        return _suffix_rank(obs, CHAN_PRIORITY_BY_BAND.get((system, _extract_band_key(obs)), default))
 
+    rows = []
     for phase1, phase2, code1, code2 in product(
         phase1_candidates, phase2_candidates, code1_candidates, code2_candidates
     ):
@@ -143,34 +147,36 @@ def _select_best_combo_for_band_pair(
         )
         if joint_coverage == 0:
             continue
-
         total_coverage = sum(coverage[column] for column in [phase1, phase2, code1, code2])
         suffix_penalty = (
-            _suffix_rank(phase1, PHASE_CHAN_PRIORITY)
-            + _suffix_rank(phase2, PHASE_CHAN_PRIORITY)
-            + _suffix_rank(code1, CODE_CHAN_PRIORITY)
-            + _suffix_rank(code2, CODE_CHAN_PRIORITY)
+            rank(phase1, PHASE_CHAN_PRIORITY)
+            + rank(phase2, PHASE_CHAN_PRIORITY)
+            + rank(code1, CODE_CHAN_PRIORITY)
+            + rank(code2, CODE_CHAN_PRIORITY)
         )
+        rows.append((joint_coverage, suffix_penalty, total_coverage, (phase1, phase2, code1, code2)))
 
-        if selection_mode == "availability":
-            score = (joint_coverage, total_coverage, -suffix_penalty)
-        else:
-            score = (joint_coverage, -suffix_penalty, total_coverage)
-
-        if best_key is None or score > best_key:
-            best_key = score
-            best_choice = SelectedSignalPair(
-                system="",
-                band1=band1,
-                band2=band2,
-                phase1=phase1,
-                phase2=phase2,
-                code1=code1,
-                code2=code2,
-                joint_coverage=joint_coverage,
-            )
-
-    return best_choice
+    if not rows:
+        return None
+    if selection_mode == "availability":
+        joint_coverage, _, _, combo = max(rows, key=lambda r: (r[0], r[2], -r[1]))
+    else:
+        best = max(r[0] for r in rows)
+        joint_coverage, _, _, combo = max(
+            (r for r in rows if r[0] >= COVERAGE_TOLERANCE * best),
+            key=lambda r: (-r[1], r[0], r[2]),
+        )
+    phase1, phase2, code1, code2 = combo
+    return SelectedSignalPair(
+        system="",
+        band1=band1,
+        band2=band2,
+        phase1=phase1,
+        phase2=phase2,
+        code1=code1,
+        code2=code2,
+        joint_coverage=joint_coverage,
+    )
 
 
 def _resolve_band_pairs(
@@ -296,7 +302,7 @@ def select_observable_pair_from_pivot(
     if selection_mode == "legacy" or band_override is not None:
         for band1, band2 in band_pairs:
             best_choice = _select_best_combo_for_band_pair(
-                df_pivot, band1, band2, selection_mode
+                df_pivot, system_symbol, band1, band2, selection_mode
             )
             if best_choice is not None:
                 return SelectedSignalPair(
@@ -316,7 +322,7 @@ def select_observable_pair_from_pivot(
 
     for rank, (band1, band2) in enumerate(band_pairs):
         best_choice = _select_best_combo_for_band_pair(
-            df_pivot, band1, band2, selection_mode
+            df_pivot, system_symbol, band1, band2, selection_mode
         )
         if best_choice is None:
             continue

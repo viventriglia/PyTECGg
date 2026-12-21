@@ -14,9 +14,6 @@ from .observables import (
     select_observable_pair_from_pivot,
 )
 
-PER_SATELLITE_SELECTION_SYSTEMS = {"C"}
-
-
 def _beidou_freq_bands(rinex_version: str) -> dict[str, float]:
     """Return the correct BeiDou frequency mapping for the given RINEX version."""
     try:
@@ -71,7 +68,11 @@ def _process_system_per_sv(
     band_override: tuple[str, str] | None,
     obs_overrides_for_system: dict[str, dict[str, tuple[str, str]]],
 ) -> list[pl.DataFrame]:
-    """Compute linear combinations one satellite at a time for a constellation."""
+    """Compute linear combinations one satellite at a time for a constellation.
+
+    Each satellite gets its own signal pair: satellites of one constellation can
+    track different signals (GPS IIR has no L2C or L5, BeiDou-2 has no B1C).
+    """
     df_pivot = df_sys.pivot(
         values="value",
         index=["epoch", "sv"],
@@ -101,15 +102,10 @@ def _process_system_per_sv(
             continue
         f1, f2 = freqs
 
-        df_sv = df_sv.select(
-            [
-                "epoch",
-                "sv",
-                selection.phase1,
-                selection.phase2,
-                selection.code1,
-                selection.code2,
-            ]
+        required_cols = [selection.phase1, selection.phase2, selection.code1, selection.code2]
+        # Rows with none of the selected observables would read as loss of lock
+        df_sv = df_sv.select(["epoch", "sv", *required_cols]).filter(
+            pl.any_horizontal(pl.col(required_cols).is_not_null())
         )
         freq_meta_by_sv[sv] = (f1 / 1e6, f2 / 1e6)
         results.append(
@@ -177,11 +173,7 @@ def _apply_linear_combinations(
             ).alias("iflc_code")
         )
 
-    drop_cols = [selection.phase1, selection.phase2, selection.code1, selection.code2]
-    if "_k" in df_step.columns:
-        drop_cols.append("_k")
-
-    return df_step.drop(drop_cols)
+    return df_step.drop([selection.phase1, selection.phase2, selection.code1, selection.code2])
 
 
 def calculate_linear_combinations(
@@ -235,16 +227,16 @@ def calculate_linear_combinations(
         ``gflc_code`` joined with a comma (for example ``"C1C,C2W"``).
         Likewise, when ``"gflc_phase"`` is requested, a ``gflc_phase_obs_used``
         string column is included with the two phase observable names used to
-        compute ``gflc_phase`` (for example ``"L1C,L2W"``). For BeiDou these
-        values can vary per satellite because band selection is applied per
-        ``sv``; for the other systems they are constant within the
-        constellation block.
+        compute ``gflc_phase`` (for example ``"L1C,L2W"``). These values can
+        vary between satellites of the same constellation.
 
     Notes
     -----
-    BeiDou currently uses per-satellite band-pair selection to cope with mixed
-    signal availability across satellite generations, while other systems retain
-    the per-constellation selection policy.
+    Signals are selected per satellite in every constellation, because
+    satellite generations track different signals: with one pair per
+    constellation, GPS would fall back to the semi-codeless L2W on every
+    satellite, although most also broadcast L5. ``ctx.freq_meta`` therefore
+    holds a ``{sv: (f1, f2)}`` mapping in MHz for each constellation.
     """
     if band_overrides and obs_overrides:
         raise ValueError(
@@ -260,102 +252,22 @@ def calculate_linear_combinations(
             normalised_overrides[system_symbol] = band_pair
 
     obs_overrides = obs_overrides or {}
-    systems_with_obs_override = {sv[:1] for sv in obs_overrides}
 
     for system_ in ctx.systems:
         df_sys = obs_data.filter(pl.col("sv").str.starts_with(system_))
         if df_sys.is_empty():
             continue
-
-        use_per_sv = (
-            system_ in PER_SATELLITE_SELECTION_SYSTEMS
-            or system_ in systems_with_obs_override
-        )
-        if use_per_sv:
-            obs_overrides_for_system = {
-                sv: override
-                for sv, override in obs_overrides.items()
-                if sv[:1] == system_
-            }
-            results.extend(
-                _process_system_per_sv(
-                    df_sys,
-                    system=system_,
-                    ctx=ctx,
-                    combinations=combinations,
-                    selection_mode=selection_mode,
-                    band_override=normalised_overrides.get(system_),
-                    obs_overrides_for_system=obs_overrides_for_system,
-                )
-            )
-            continue
-
-        df_pivot = df_sys.pivot(
-            values="value",
-            index=["epoch", "sv"],
-            on="observable",
-            aggregate_function="first",
-        )
-        selection = select_observable_pair_from_pivot(
-            df_pivot,
-            system=system_,
-            selection_mode=selection_mode,
-            band_override=normalised_overrides.get(system_),
-        )
-        if selection is None:
-            continue
-
-        required_cols = [
-            selection.phase1,
-            selection.phase2,
-            selection.code1,
-            selection.code2,
-        ]
-        # Rows with none of the selected observables would read as loss of lock
-        df_pivot = df_pivot.select(["epoch", "sv", *required_cols]).filter(
-            pl.any_horizontal(pl.col(required_cols).is_not_null())
-        )
-
-        if system_ == "R":
-            if not ctx.glonass_channels:
-                raise RuntimeError(
-                    "GLONASS requested but `glonass_channels` is empty in the provided context. "
-                    "Did you forget to call `prepare_ephemeris()`?"
-                )
-
-            f1_map = FREQ_BANDS["R"][selection.band1]
-            f2_map = FREQ_BANDS["R"][selection.band2]
-
-            ctx.freq_meta[system_] = {
-                sv: (f1_map(k) / 1e6, f2_map(k) / 1e6)
-                for sv, k in ctx.glonass_channels.items()
-                if k is not None
-            }
-
-            df_step = df_pivot.with_columns(
-                pl.col("sv")
-                .replace_strict(ctx.glonass_channels, default=None, return_dtype=pl.Float64)
-                .alias("_k")
-            )
-            freq1, freq2 = f1_map(pl.col("_k")), f2_map(pl.col("_k"))
-        else:
-            try:
-                f1 = FREQ_BANDS[system_][selection.band1]
-                f2 = FREQ_BANDS[system_][selection.band2]
-            except KeyError:
-                continue
-
-            ctx.freq_meta[system_] = (f1 / 1e6, f2 / 1e6)
-            freq1, freq2 = pl.lit(f1), pl.lit(f2)
-            df_step = df_pivot
-
-        results.append(
-            _apply_linear_combinations(
-                df_step,
-                selection=selection,
-                freq1=freq1,
-                freq2=freq2,
+        results.extend(
+            _process_system_per_sv(
+                df_sys,
+                system=system_,
+                ctx=ctx,
                 combinations=combinations,
+                selection_mode=selection_mode,
+                band_override=normalised_overrides.get(system_),
+                obs_overrides_for_system={
+                    sv: override for sv, override in obs_overrides.items() if sv[:1] == system_
+                },
             )
         )
 

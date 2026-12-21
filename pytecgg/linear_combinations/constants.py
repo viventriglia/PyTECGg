@@ -79,3 +79,12 @@ BAND_PAIR_PRIORITY_BY_MODE = {
 # Priorities for channel suffixes
 PHASE_CHAN_PRIORITY = ["C", "L", "S", "I", "Q", "W", "X", "P"]
 CODE_CHAN_PRIORITY = ["C", "L", "S", "I", "Q", "W", "X", "P"]
+# Per (system, band) exceptions. GPS L2: W (semi-codeless P(Y)) first, as the
+# receiver's C2W levels phase better than C2L/C2S/C2X on the benchmark; L2C is
+# used only on satellites without W.
+CHAN_PRIORITY_BY_BAND = {("G", "L2"): ["W", "C", "L", "S", "I", "Q", "X", "P"]}
+
+# Within this share of the best joint coverage, channel priority decides which
+# observables are used, so a few missing epochs do not flip the choice between
+# receivers and days. Not used by selection_mode="availability".
+COVERAGE_TOLERANCE = 0.95
