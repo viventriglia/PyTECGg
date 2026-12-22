@@ -266,7 +266,8 @@ def extract_arcs(
     Extract continuous TEC arcs and fix GNSS linear combinations for multiple constellations.
 
     The function performs the following steps:
-    1. Detects loss-of-lock events and cycle slips per constellation.
+    1. Detects loss-of-lock events and cycle slips per constellation; bursts of small
+       slips count as loss of lock.
     2. Identifies valid arcs, discarding short ones.
     3. Removes cycle-slip jumps within valid arcs.
     4. Corrects significant jumps between consecutive epochs.

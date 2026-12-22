@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 
+import numpy as np
 import polars as pl
 import pytest
 
@@ -148,6 +149,41 @@ def test_detect_cs_level_change_below_the_floor_is_not_a_slip():
     epochs, df = _mw_series(mw)
     cs = detect_cs_lol(df, "G").filter(pl.col("is_cycle_slip") == True)
     assert cs["epoch"].to_list() == [epochs[50]]
+
+
+def _arc_with_l5_slips(slips, mw_only=False, n=120):
+    """A noisy L1/L5 arc with a TEC trend and one-cycle L5 slips at the given epochs."""
+    f1, f5, c = 1575.42e6, 1176.45e6, 299_792_458.0
+    gf_cycle = f1**2 * f5**2 / (f1**2 - f5**2) / 40.308e16 * c / f5
+    rng = np.random.default_rng(1)
+    cycles = np.zeros(n)
+    for i in slips:
+        cycles[i:] += 1
+    epochs, df = _mw_series(10 + rng.normal(0, 0.15, n) + cycles * c / (f1 - f5))
+    trend = 0.05 * np.arange(n) + rng.normal(0, 0.02, n)
+    df = df.with_columns(gflc_phase=trend + (0 if mw_only else cycles * gf_cycle))
+    return epochs, detect_cs_lol(df, "G", satellite_freq={"G01": (f1, f5)})
+
+
+def test_level_shift_finds_one_cycle_slips():
+    """One-cycle L5 slips (0.75 m in MW, below the 1 m floor) are found from the level change."""
+    epochs, out = _arc_with_l5_slips([40, 80])
+    assert out.filter(pl.col("is_cycle_slip"))["epoch"].to_list() == [epochs[40], epochs[80]]
+    assert not out["is_loss_of_lock"].any()
+
+
+def test_level_shift_without_a_phase_step_is_not_a_slip():
+    """The same MW change without a step in the phase GFLC is code multipath."""
+    _, out = _arc_with_l5_slips([40, 80], mw_only=True)
+    assert not out["is_cycle_slip"].any()
+
+
+def test_level_shift_cuts_the_arc_at_a_burst():
+    """Slips on consecutive epochs are flagged as loss of lock from the first to the last."""
+    epochs, out = _arc_with_l5_slips([58, 59, 60, 61, 62])
+    lost = out.filter(pl.col("is_loss_of_lock"))["epoch"].to_list()
+    assert lost and epochs[57] <= lost[0] <= epochs[59] and epochs[60] <= lost[-1] <= epochs[63]
+    assert lost == epochs[epochs.index(lost[0]) : epochs.index(lost[-1]) + 1]
 
 
 def test_detect_lol():
