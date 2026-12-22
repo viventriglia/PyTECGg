@@ -249,3 +249,68 @@ def test_calculate_tec_rejects_unknown_bias_model():
 
     with pytest.raises(ValueError, match="bias_model"):
         calibration.calculate_tec(pl.DataFrame(), None, bias_model="sat")
+
+
+def test_full_chain_on_a_real_station(test_data_dir):
+    """RINEX to vTEC and vEq with nothing mocked: a day at Grottaminarda (GROT),
+    against values stored from develop after 1.7.0. An intended change of the algorithm may move
+    them: check it, then update the numbers."""
+    import polars as pl
+
+    from pytecgg import GNSSContext
+    from pytecgg.linear_combinations import calculate_linear_combinations
+    from pytecgg.parsing import read_rinex_nav, read_rinex_obs
+    from pytecgg.satellites import (
+        calculate_ipp,
+        prepare_ephemeris,
+        satellite_coordinates,
+    )
+    from pytecgg.tec_calibration import (
+        calculate_tec,
+        calculate_vertical_equivalent,
+        extract_arcs,
+    )
+    from pytecgg.tec_calibration.constants import BDS_GEO
+
+    v3 = test_data_dir / "v3"
+    df_obs, rec_pos, version = read_rinex_obs(
+        v3 / "obs" / "GROT00ITA_R_20250950000_01D_30S_MO.crx"
+    )
+    nav = read_rinex_nav(v3 / "nav" / "BRDC00IGS_R_20250950000_01D_MN.rnx")
+    ctx = GNSSContext(
+        receiver_pos=rec_pos,
+        receiver_name="grot",
+        rinex_version=version,
+        h_ipp=450_000,
+        systems=["G", "E", "R", "C"],
+    )
+    ephem = prepare_ephemeris(nav, ctx=ctx)  # first: it sets the GLONASS channels
+    df_lc = calculate_linear_combinations(df_obs, ctx=ctx)
+    coords = satellite_coordinates(df_lc["sv"], df_lc["epoch"], ephem)
+    df_ipp = calculate_ipp(
+        df_lc.join(coords, on=["sv", "epoch"], how="left"), ctx=ctx, min_elevation=20
+    )
+    df_arcs = extract_arcs(df_ipp, ctx=ctx)
+    out = calculate_vertical_equivalent(calculate_tec(df_arcs, ctx=ctx), ctx=ctx)
+
+    assert out.height == df_arcs.height
+    geo = out.filter(pl.col("sv").is_in(BDS_GEO))
+    assert geo.height > 0 and geo["vtec"].null_count() == geo.height
+
+    valid = out.filter(pl.col("vtec").is_not_null())
+    assert set(valid["sv"].str.head(1).unique()) == {"G", "E", "R", "C"}
+    assert valid["vtec"].min() > 0
+
+    hourly = (
+        valid.group_by(pl.col("epoch").dt.hour().alias("hour"))
+        .agg(pl.col("vtec", "veq").median())
+        .filter(pl.col("hour").is_in([0, 3, 6, 9, 12, 15, 18, 21]))
+        .sort("hour")
+    )
+    # TECU; wide enough for platform and library differences
+    np.testing.assert_allclose(
+        hourly["vtec"], [11.4, 8.5, 15.3, 24.8, 28.2, 28.0, 21.0, 14.5], atol=1.0
+    )
+    np.testing.assert_allclose(
+        hourly["veq"], [11.6, 8.4, 15.8, 25.0, 29.1, 29.5, 21.2, 15.1], atol=1.0
+    )

@@ -45,7 +45,7 @@ def _gg_calibration(
     df_clean: pl.DataFrame,
     batch_length_mins: float = 15,
     max_degree: int = 4,
-    bias_model: BiasModel = "arc",
+    bias_model: BiasModel = "hybrid",
 ) -> dict[str, float]:
     """
     Calibrate GNSS arcs using polynomial expansion and batch QR decomposition.
@@ -71,7 +71,7 @@ def _gg_calibration(
         shared by all its arcs (needs the `sv` column). "hybrid": arc biases
         pulled towards a value shared by the satellite's arcs, by pseudo-
         observations (b_arc - c_sat) / _HYBRID_SIGMA = 0 weighted against the
-        data noise estimated from the batch residuals. Default is "arc".
+        data noise estimated from the batch residuals. Default is "hybrid".
 
     Returns
     -------
