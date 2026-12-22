@@ -3,7 +3,7 @@ use pyo3_polars::PyDataFrame;
 use rinex::prelude::*;
 use polars::prelude::*;
 use std::path::Path;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Read};
 use flate2::read::GzDecoder;
@@ -217,14 +217,17 @@ fn read_rinex_obs(path: &str) -> PyResult<(PyDataFrame, (f64, f64, f64), String)
     let (x, y, z) = rinex.header.rx_position.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
     let version = rinex.header.version.to_string();
 
-    let est_capacity = 250_000;
-    let mut epochs = Vec::with_capacity(est_capacity);
-    let mut prns = Vec::with_capacity(est_capacity);
-    let mut codes = Vec::with_capacity(est_capacity);
-    let mut values = Vec::with_capacity(est_capacity);
-
-    match &rinex.record {
+    let (epochs, prns, codes, values) = match &rinex.record {
         Record::ObsRecord(obs_data) => {
+            let n: usize = obs_data.values().map(|o| o.signals.len()).sum();
+            let mut epochs = Vec::with_capacity(n);
+            let mut prns = StringChunkedBuilder::new("sv".into(), n);
+            let mut codes = StringChunkedBuilder::new("observable".into(), n);
+            let mut values = Vec::with_capacity(n);
+            // Each satellite and observable name is written once and then reused
+            let mut sv_names = HashMap::new();
+            let mut code_names = HashMap::new();
+
             for (obs_key, observations) in obs_data.iter() {
                 // Bypass UTC leap second adjustments to preserve original GPST grid.
                 let total_micros = (obs_key.epoch.to_duration_since_j1900().to_seconds() * 1_000_000.0) as i64;
@@ -233,14 +236,22 @@ fn read_rinex_obs(path: &str) -> PyResult<(PyDataFrame, (f64, f64, f64), String)
                 for signal in &observations.signals {
                     epochs.push(ts);
                     // {:x} is always "S23"-style; Display names SBAS vehicles ("ASTRA-5B")
-                    prns.push(format!("{:x}", signal.sv));
-                    codes.push(signal.observable.to_string());
+                    prns.append_value(
+                        sv_names.entry(signal.sv).or_insert_with(|| format!("{:x}", signal.sv)).as_str(),
+                    );
+                    codes.append_value(
+                        code_names
+                            .entry(&signal.observable)
+                            .or_insert_with(|| signal.observable.to_string())
+                            .as_str(),
+                    );
                     values.push(signal.value);
                 }
             }
+            (epochs, prns.finish(), codes.finish(), values)
         },
         _ => return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>("No obs data")),
-    }
+    };
 
     let epoch_series = Series::new("epoch".into(), epochs)
         .cast(&DataType::Datetime(TimeUnit::Microseconds, None))
@@ -248,8 +259,8 @@ fn read_rinex_obs(path: &str) -> PyResult<(PyDataFrame, (f64, f64, f64), String)
 
     let df = DataFrame::new(vec![
         epoch_series.into(),
-        Series::new("sv".into(), prns).into(),
-        Series::new("observable".into(), codes).into(),
+        prns.into_series().into(),
+        codes.into_series().into(),
         Series::new("value".into(), values).into(),
     ])
     .map_err(|e| PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(e.to_string()))?;

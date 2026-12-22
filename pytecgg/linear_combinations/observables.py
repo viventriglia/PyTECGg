@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from itertools import product
 from typing import Literal, Optional
 
+import numpy as np
 import polars as pl
 
 from pytecgg.context import SUPPORTED_SYSTEMS
@@ -110,14 +111,26 @@ def _candidate_columns(
     ]
 
 
+def _presence_masks(df_pivot: pl.DataFrame) -> dict[str, np.ndarray]:
+    """Where each phase/code observable is present. Empty columns (signals the satellite
+    does not transmit) are left out: they can never be chosen."""
+    columns = [
+        col.name
+        for col in df_pivot
+        if col.name[:1] in {"L", "C", "P"} and col.null_count() < len(col)
+    ]
+    masks = df_pivot.select(pl.col(columns).is_not_null()).to_numpy()
+    return {column: masks[:, i] for i, column in enumerate(columns)}
+
+
 def _select_best_combo_for_band_pair(
-    df_pivot: pl.DataFrame,
+    present: dict[str, np.ndarray],
     system: str,
     band1: str,
     band2: str,
     selection_mode: SelectionMode,
 ) -> Optional[SelectedSignalPair]:
-    available = [col for col in df_pivot.columns if col not in {"epoch", "sv"}]
+    available = list(present)
     phase1_candidates = _candidate_columns(available, band1, "phase")
     phase2_candidates = _candidate_columns(available, band2, "phase")
     code1_candidates = _candidate_columns(available, band1, "code")
@@ -128,12 +141,10 @@ def _select_best_combo_for_band_pair(
     ):
         return None
 
-    # Where each observable is present, computed once and shared by all combinations
-    present = {
-        column: df_pivot.get_column(column).is_not_null().to_numpy()
+    coverage = {
+        column: int(present[column].sum())
         for column in phase1_candidates + phase2_candidates + code1_candidates + code2_candidates
     }
-    coverage = {column: int(mask.sum()) for column, mask in present.items()}
 
     def rank(obs: str, default: list[str]) -> int:
         return _suffix_rank(obs, CHAN_PRIORITY_BY_BAND.get((system, _extract_band_key(obs)), default))
@@ -299,10 +310,12 @@ def select_observable_pair_from_pivot(
     if not band_pairs:
         return None
 
+    present = _presence_masks(df_pivot)
+
     if selection_mode == "legacy" or band_override is not None:
         for band1, band2 in band_pairs:
             best_choice = _select_best_combo_for_band_pair(
-                df_pivot, system_symbol, band1, band2, selection_mode
+                present, system_symbol, band1, band2, selection_mode
             )
             if best_choice is not None:
                 return SelectedSignalPair(
@@ -322,7 +335,7 @@ def select_observable_pair_from_pivot(
 
     for rank, (band1, band2) in enumerate(band_pairs):
         best_choice = _select_best_combo_for_band_pair(
-            df_pivot, system_symbol, band1, band2, selection_mode
+            present, system_symbol, band1, band2, selection_mode
         )
         if best_choice is None:
             continue

@@ -5,7 +5,6 @@ from typing import Literal, Optional
 import numpy as np
 import polars as pl
 from scipy.interpolate import CubicSpline
-from scipy.linalg import qr
 from scipy.sparse import csr_matrix
 
 from pytecgg.tec_calibration.calibration_preprocessing import (
@@ -145,7 +144,7 @@ def _gg_calibration(
 
         AA = np.hstack([poly_coeffs_matrix, mapping_f_matrix, gflc_vert_col])
 
-        triang_mat = qr(AA, mode="r")[0]
+        triang_mat = np.linalg.qr(AA, mode="r")
 
         # Diagonal element of the known-term column = norm of the batch residual
         n_cols = triang_mat.shape[1]
@@ -283,9 +282,8 @@ def _estimate_veq_nodes(
         # Too few observations to constrain both nodes of the window
         if rows_k.shape[0] < 2 * n_coeffs:
             continue
-        # Only the top square of R is non-zero; keeping the rest would carry
-        # every observation into the global system
-        R = qr(rows_k, mode="r")[0][: rows_k.shape[1]]
+        # R is square: only this block, not every observation, enters the global system
+        R = np.linalg.qr(rows_k, mode="r")
         block = np.zeros((R.shape[0], n_nodes * n_coeffs + 1))
         block[:, k * n_coeffs : (k + 2) * n_coeffs] = R[:, :-1]
         block[:, -1] = R[:, -1]

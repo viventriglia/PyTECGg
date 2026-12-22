@@ -104,9 +104,7 @@ def _process_system_per_sv(
 
         required_cols = [selection.phase1, selection.phase2, selection.code1, selection.code2]
         # Rows with none of the selected observables would read as loss of lock
-        df_sv = df_sv.select(["epoch", "sv", *required_cols]).filter(
-            pl.any_horizontal(pl.col(required_cols).is_not_null())
-        )
+        df_sv = df_sv.filter(pl.any_horizontal(pl.col(required_cols).is_not_null()))
         freq_meta_by_sv[sv] = (f1 / 1e6, f2 / 1e6)
         results.append(
             _apply_linear_combinations(
@@ -133,47 +131,31 @@ def _apply_linear_combinations(
         Literal["gflc_phase", "gflc_code", "mw", "iflc_phase", "iflc_code"]
     ],
 ) -> pl.DataFrame:
+    phase1, phase2 = pl.col(selection.phase1), pl.col(selection.phase2)
+    code1, code2 = pl.col(selection.code1), pl.col(selection.code2)
+    columns = [pl.col("epoch"), pl.col("sv")]
+
     if "gflc_phase" in combinations:
-        df_step = df_step.with_columns(
-            _calculate_gflc_phase(
-                pl.col(selection.phase1), pl.col(selection.phase2), freq1, freq2
-            ).alias("gflc_phase"),
-            pl.lit(f"{selection.phase1},{selection.phase2}").alias(
-                "gflc_phase_obs_used"
-            ),
-        )
+        columns += [
+            _calculate_gflc_phase(phase1, phase2, freq1, freq2).alias("gflc_phase"),
+            pl.lit(f"{selection.phase1},{selection.phase2}").alias("gflc_phase_obs_used"),
+        ]
     if "gflc_code" in combinations:
-        df_step = df_step.with_columns(
-            _calculate_gflc_code(
-                pl.col(selection.code1), pl.col(selection.code2), freq1, freq2
-            ).alias("gflc_code"),
+        columns += [
+            _calculate_gflc_code(code1, code2, freq1, freq2).alias("gflc_code"),
             pl.lit(f"{selection.code1},{selection.code2}").alias("gflc_code_obs_used"),
-        )
+        ]
     if "mw" in combinations:
-        df_step = df_step.with_columns(
-            _calculate_melbourne_wubbena(
-                pl.col(selection.phase1),
-                pl.col(selection.phase2),
-                pl.col(selection.code1),
-                pl.col(selection.code2),
-                freq1,
-                freq2,
-            ).alias("mw")
+        columns.append(
+            _calculate_melbourne_wubbena(phase1, phase2, code1, code2, freq1, freq2).alias("mw")
         )
     if "iflc_phase" in combinations:
-        df_step = df_step.with_columns(
-            _calculate_iflc_phase(
-                pl.col(selection.phase1), pl.col(selection.phase2), freq1, freq2
-            ).alias("iflc_phase")
-        )
+        columns.append(_calculate_iflc_phase(phase1, phase2, freq1, freq2).alias("iflc_phase"))
     if "iflc_code" in combinations:
-        df_step = df_step.with_columns(
-            _calculate_iflc_code(
-                pl.col(selection.code1), pl.col(selection.code2), freq1, freq2
-            ).alias("iflc_code")
-        )
+        columns.append(_calculate_iflc_code(code1, code2, freq1, freq2).alias("iflc_code"))
 
-    return df_step.drop([selection.phase1, selection.phase2, selection.code1, selection.code2])
+    # One query per satellite: these small frames cost more in overhead than in work
+    return df_step.select(columns)
 
 
 def calculate_linear_combinations(
@@ -254,7 +236,11 @@ def calculate_linear_combinations(
     obs_overrides = obs_overrides or {}
 
     for system_ in ctx.systems:
-        df_sys = obs_data.filter(pl.col("sv").str.starts_with(system_))
+        # Only phase and code are used: signal strength and Doppler would double the pivot
+        df_sys = obs_data.filter(
+            pl.col("sv").str.starts_with(system_)
+            & pl.col("observable").str.head(1).is_in(["L", "C", "P"])
+        )
         if df_sys.is_empty():
             continue
         results.extend(

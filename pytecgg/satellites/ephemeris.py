@@ -177,13 +177,26 @@ def prepare_ephemeris(nav: dict[str, pl.DataFrame], ctx: GNSSContext) -> Ephem:
         params = CONSTELLATION_PARAMS[const_name]
         is_state_vector = symbol_ == "R"
 
-        unique_svs = nav[const_name]["sv"].unique().to_list()
-        for sat_id_ in unique_svs:
-            normalised_sat_id = f"{symbol_}{int(sat_id_):02d}"
-            sat_data = nav[const_name].filter(pl.col("sv") == sat_id_)
+        nav_data = nav[const_name]
+        if not is_state_vector:
+            # Keplerian models (GPS, Galileo, BeiDou): keep every valid record
+            # so the caller can pick the one nearest to the observation epoch.
+            # Broadcast Keplerian parameters are only valid for ~±2 h around toe,
+            # so reusing one record across a multi-hour file causes 50-200 m bias.
+            # Validate only on fields required for position computation, not all EPHEMERIS_FIELDS
+            # (e.g. bgdE5bE1 for Galileo may be absent for I/NAV-only satellites).
+            position_fields = [f for f in KEPLERIAN_POSITION_FIELDS if f in nav_data.columns]
+            nav_data = nav_data.drop_nulls(subset=position_fields)
+            if "source" in nav_data.columns:
+                # Galileo files repeat each record per data source (F/NAV 258, I/NAV
+                # 513/516/517) with the same orbit: keep I/NAV E1+E5b (517) if present
+                nav_data = nav_data.sort("source", descending=True, maintain_order=True).unique(
+                    ["sv", "epoch"], keep="first", maintain_order=True
+                )
+            nav_data = nav_data.sort("epoch", maintain_order=True)
 
-            if sat_data.is_empty():
-                continue
+        for sat_data in nav_data.partition_by("sv", maintain_order=True):
+            normalised_sat_id = f"{symbol_}{int(sat_data['sv'][0]):02d}"
 
             if is_state_vector:
                 # GLONASS: state-vector propagation needs the full history
@@ -191,24 +204,6 @@ def prepare_ephemeris(nav: dict[str, pl.DataFrame], ctx: GNSSContext) -> Ephem:
                 if sat_data.is_empty():
                     continue
                 ctx.glonass_channels[normalised_sat_id] = sat_data.get_column("channel")[0]
-            else:
-                # Keplerian models (GPS, Galileo, BeiDou): keep every valid record
-                # so the caller can pick the one nearest to the observation epoch.
-                # Broadcast Keplerian parameters are only valid for ~±2 h around toe,
-                # so reusing one record across a multi-hour file causes 50-200 m bias.
-                # Validate only on fields required for position computation, not all EPHEMERIS_FIELDS
-                # (e.g. bgdE5bE1 for Galileo may be absent for I/NAV-only satellites).
-                position_fields = [f for f in KEPLERIAN_POSITION_FIELDS if f in sat_data.columns]
-                sat_data = sat_data.drop_nulls(subset=position_fields)
-                if "source" in sat_data.columns:
-                    # Galileo files repeat each record per data source (F/NAV 258, I/NAV
-                    # 513/516/517) with the same orbit: keep I/NAV E1+E5b (517) if present
-                    sat_data = sat_data.sort("source", descending=True).unique(
-                        "epoch", keep="first"
-                    )
-                sat_data = sat_data.sort("epoch")
-                if sat_data.is_empty():
-                    continue
 
             sat_ephems_list = []
             for row in sat_data.to_dicts():
